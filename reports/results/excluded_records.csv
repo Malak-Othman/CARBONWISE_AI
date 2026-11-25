@@ -1,0 +1,11 @@
+﻿source_excel_row,doi,capacity,formula__capacity,target_formula_audit_status,eligibility_status,eligibility_reason,duplicate_of_excel_row
+239,10.1016/j.seppur.2024.126735,1.38560336234532,,NO_TARGET_FORMULA,exact_duplicate_copy,Exact duplicate of Excel row 238; retained in cleaned data.,238.0
+417,10.1021/ie300180u,0.5681818181818182,=S417/44,EXCLUDE_PENDING_SOURCE_VERIFICATION,excluded_formula_derived,Temperature-derived target; rows 417-423 remain excluded.,
+418,10.1021/ie300180u,0.7954545454545454,=S418/44,EXCLUDE_PENDING_SOURCE_VERIFICATION,excluded_formula_derived,Temperature-derived target; rows 417-423 remain excluded.,
+419,10.1021/ie300180u,1.0227272727272727,=S419/44,EXCLUDE_PENDING_SOURCE_VERIFICATION,excluded_formula_derived,Temperature-derived target; rows 417-423 remain excluded.,
+420,10.1021/ie300180u,1.25,=S420/44,EXCLUDE_PENDING_SOURCE_VERIFICATION,excluded_formula_derived,Temperature-derived target; rows 417-423 remain excluded.,
+421,10.1021/ie300180u,1.4772727272727273,=S421/44,EXCLUDE_PENDING_SOURCE_VERIFICATION,excluded_formula_derived,Temperature-derived target; rows 417-423 remain excluded.,
+422,10.1021/ie300180u,1.7045454545454546,=S422/44,EXCLUDE_PENDING_SOURCE_VERIFICATION,excluded_formula_derived,Temperature-derived target; rows 417-423 remain excluded.,
+423,10.1021/ie300180u,1.9318181818181819,=S423/44,EXCLUDE_PENDING_SOURCE_VERIFICATION,excluded_formula_derived,Temperature-derived target; rows 417-423 remain excluded.,
+620,10.1002/cssc.201800438,,,NO_TARGET_FORMULA,missing_target,"Target is missing; retained in cleaned data, not modeling data.",
+811,10.1002/cphc.201700828,0.5493365463190714,,NO_TARGET_FORMULA,exact_duplicate_copy,Exact duplicate of Excel row 810; retained in cleaned data.,810.0
