@@ -22,7 +22,7 @@
 
 ## Reusable templates
 
-The `templates/` directory contains header-only CSV templates:
+The `templates/` directory contains CSV acquisition schemas:
 
 - `industrial_source_metadata.csv`
 - `flue_gas_composition.csv`
@@ -33,7 +33,7 @@ The `templates/` directory contains header-only CSV templates:
 - `energy_and_emissions.csv`
 - `economic_inputs.csv`
 
-Templates contain no example or benchmark values. They are data-acquisition aids; importing a template does not by itself create a Process Designer record or approve its scientific meaning.
+Templates have not been expanded with fabricated values. Source-inspected Gibson 2015 laboratory values now populate capture technology, flue-gas condition, sorbent property, operating condition, process configuration, and energy/emissions templates. Industrial source metadata and economic input templates remain header-only. Importing a template creates existing project record types only where supported and does not establish scientific readiness.
 
 ## Follow-up before scientific use
 

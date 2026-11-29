@@ -292,6 +292,206 @@ export interface ProcessScenario {
   updated_at: string;
 }
 
+export type EngineeringCalculationType =
+  | "process_basis"
+  | "mass_balance"
+  | "co2_capture"
+  | "adsorbent_working_capacity"
+  | "adsorbent_inventory"
+  | "adsorption_cycle"
+  | "regeneration_cycle"
+  | "adsorbent_degradation"
+  | "energy_balance"
+  | "equipment_sizing"
+  | "process_run"
+  | "process_chain"
+  | "carbon_accounting"
+  | "emissions"
+  | "capture_optimization"
+  | "economics";
+
+export type ScientificSourceClassification =
+  | "experimental_literature"
+  | "industrial_measurement"
+  | "equipment_vendor_specification"
+  | "engineering_assumption"
+  | "user_provided"
+  | "calculated";
+
+export type ScientificEvidenceStatus =
+  | "missing"
+  | "assumed"
+  | "literature_derived"
+  | "measured"
+  | "calculated"
+  | "unverified"
+  | "partially_verified"
+  | "verified";
+
+export interface ScientificParameter {
+  id: string;
+  project_id: string;
+  literature_reference_case_id: string | null;
+  calculation_run_id: string | null;
+  parameter_name: string;
+  description: string | null;
+  value: string | null;
+  value_type: "numeric" | "qualitative";
+  unit: string | null;
+  source_classification: ScientificSourceClassification;
+  source_doi: string | null;
+  document_identifier: string | null;
+  source_url: string | null;
+  source_location: string | null;
+  acquisition_method: string | null;
+  confidence: "high" | "medium" | "low" | "unassessed";
+  verification_status: ScientificEvidenceStatus;
+  review_status: "pending" | "approved" | "rejected" | "not_required";
+  context: Record<string, unknown>;
+  limitations: string[];
+  notes: string | null;
+  reviewer_note: string | null;
+  reviewer_user_id: string | null;
+  reviewed_at: string | null;
+  recorded_at: string;
+  created_at: string;
+}
+
+export interface DesignBasisField {
+  value: string | null;
+  unit: string | null;
+  status: ScientificEvidenceStatus;
+  required: boolean;
+  source_classification: ScientificSourceClassification | null;
+  source_reference: string | null;
+  doi: string | null;
+  document_identifier: string | null;
+  source_url: string | null;
+  source_location: string | null;
+  acquisition_method: string | null;
+  scientific_parameter_id: string | null;
+  acquisition_status:
+    | "not_started"
+    | "planned"
+    | "assigned"
+    | "in_progress"
+    | "acquired"
+    | "unavailable";
+  responsible_party: string | null;
+  evidence_note: string | null;
+  notes: string | null;
+}
+
+export interface DesignBasisCatalogField {
+  key: string;
+  label: string;
+  description: string;
+  value_type: "numeric" | "qualitative";
+  unit_hint: string | null;
+  required: boolean;
+  priority: "P1" | "P2" | "P3";
+  why_required: string;
+  recommended_method: string;
+  acceptable_sources: ScientificSourceClassification[];
+  validation_rules: string[];
+}
+
+export interface DesignBasisCatalogSection {
+  key: string;
+  label: string;
+  fields: DesignBasisCatalogField[];
+}
+
+export interface DesignBasisVersion {
+  id: string;
+  project_id: string;
+  version: number;
+  sections: Record<string, Record<string, DesignBasisField>>;
+  missing_required_count: number;
+  created_by_user_id: string;
+  created_at: string;
+}
+
+export interface DesignBasisResponse {
+  catalog: DesignBasisCatalogSection[];
+  latest: DesignBasisVersion | null;
+  versions: DesignBasisVersion[];
+}
+
+export interface DataGap {
+  section: string;
+  field: string;
+  label: string;
+  priority: "P1" | "P2" | "P3";
+  reason: string;
+  recommended_method: string;
+  acceptable_sources: ScientificSourceClassification[];
+  status: ScientificEvidenceStatus;
+  acquisition_status: string;
+  responsible_party: string | null;
+  evidence_note: string | null;
+  missing_evidence: string[];
+}
+
+export interface DataGapReport {
+  project_id: string;
+  design_basis_version: number | null;
+  total_gaps: number;
+  gaps: DataGap[];
+}
+
+export interface ScientificParameterTemplate {
+  name: "adsorption_experiment" | "regeneration_experiment" | "equipment_specification" | "pilot_measurement";
+  filename: string;
+  download_url: string;
+  columns: string[];
+}
+
+export interface CalculationRun {
+  id: string;
+  project_id: string;
+  scenario_id: string;
+  calculation_type: EngineeringCalculationType;
+  status: "ready" | "blocked";
+  calculation_version: string;
+  input_hash: string;
+  input_snapshot: Record<string, unknown>;
+  method: Record<string, unknown>;
+  assumptions: Array<Record<string, unknown>>;
+  sources: Array<Record<string, unknown>>;
+  warnings: string[];
+  missing_inputs: string[];
+  results: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface ScenarioComparisonResult {
+  project: { id: string; name: string };
+  scenarios: Array<{
+    id: string;
+    name: string;
+    industry_code: string;
+    input_snapshot: Record<string, unknown>;
+    validation_report: Record<string, unknown>;
+  }>;
+  comparison: Array<{
+    calculation_type: EngineeringCalculationType;
+    calculation_versions: string[];
+    compatibility: "compatible" | "version_mismatch";
+    scenarios: Record<string, {
+      status: "ready" | "blocked" | "not_run";
+      results: Record<string, unknown>;
+      missing_inputs: string[];
+      warnings: string[];
+      calculation_version: string | null;
+      run_id: string | null;
+    }>;
+  }>;
+  incompatible: string[];
+  ranking: unknown[];
+  limitations: string[];
+}
+
 export interface DatasetValidationReport {
   id: string;
   processed_dataset_id: string;
@@ -381,26 +581,40 @@ export interface AuthResponse {
 
 export class ApiError extends Error {
   readonly status: number | null;
+  readonly kind: "network" | "http" | "client";
 
   constructor(
     message: string,
     status: number | null = null,
+    kind: "network" | "http" | "client" =
+      status === null ? "client" : "http",
   ) {
     super(message);
     this.name = "ApiError";
     this.status = status;
+    this.kind = kind;
   }
 }
 
 const runtimeEnv = (
-  import.meta as ImportMeta & { env?: Record<string, string | undefined> }
+  import.meta as ImportMeta & {
+    env?: { DEV?: boolean; VITE_API_BASE_URL?: string };
+  }
 ).env;
-const API_BASE_URL = (runtimeEnv?.VITE_API_BASE_URL ?? "http://localhost:8000").replace(
-  /\/$/,
-  "",
-);
+const configuredApiBaseUrl =
+  runtimeEnv?.VITE_API_BASE_URL ?? "http://localhost:8000";
+const isDevelopment = runtimeEnv?.DEV === true;
+const API_BASE_URL = isDevelopment
+  ? ""
+  : configuredApiBaseUrl.replace(/\/$/, "");
 
 let csrfToken: string | null = null;
+const sessionExpiredListeners = new Set<() => void>();
+
+export function subscribeToSessionExpired(listener: () => void): () => void {
+  sessionExpiredListeners.add(listener);
+  return () => sessionExpiredListeners.delete(listener);
+}
 
 function messageFromPayload(payload: unknown, fallback: string): string {
   if (
@@ -427,16 +641,71 @@ function messageFromPayload(payload: unknown, fallback: string): string {
   return fallback;
 }
 
+function httpErrorMessage(
+  payload: unknown,
+  status: number,
+  fallback: string,
+): string {
+  if (status >= 500) {
+    return `The API encountered an internal server error (HTTP ${status}). Check the backend logs for details.`;
+  }
+  if (
+    status === 422 &&
+    typeof payload === "object" &&
+    payload !== null &&
+    "detail" in payload &&
+    Array.isArray(payload.detail)
+  ) {
+    const safeDetails = payload.detail.flatMap((item: unknown) => {
+      if (typeof item !== "object" || item === null || !("msg" in item)) {
+        return [];
+      }
+      const message = typeof item.msg === "string" ? item.msg : null;
+      if (!message) return [];
+      const location =
+        "loc" in item && Array.isArray(item.loc)
+          ? item.loc
+              .filter((part): part is string => typeof part === "string" && part !== "body")
+              .join(".")
+          : "";
+      return [location ? `${location}: ${message}` : message];
+    });
+    return safeDetails.length > 0
+      ? `Input validation failed: ${safeDetails.join("; ")}`
+      : "Input validation failed (HTTP 422).";
+  }
+  return messageFromPayload(payload, fallback);
+}
+
+function notifySessionExpired(): void {
+  csrfToken = null;
+  sessionExpiredListeners.forEach((listener) => listener());
+}
+
 async function fetchApi(path: string, init: RequestInit = {}): Promise<Response> {
+  const method = (init.method ?? "GET").toUpperCase();
   try {
-    return await fetch(`${API_BASE_URL}${path}`, {
+    const response = await fetch(`${API_BASE_URL}${path}`, {
       ...init,
       credentials: "include",
     });
+    if (!response.ok && isDevelopment) {
+      console.warn(
+        `[CARBONWISE API] ${method} ${path} returned HTTP ${response.status}.`,
+      );
+    }
+    return response;
   } catch (error) {
     if (error instanceof TypeError) {
+      if (isDevelopment) {
+        console.warn(
+          `[CARBONWISE API] ${method} ${path} failed at the network layer (${error.name}).`,
+        );
+      }
       throw new ApiError(
-        `Could not connect to the CARBONWISE API at ${API_BASE_URL}. Check the backend and API URL.`,
+        `Could not connect to the CARBONWISE API${API_BASE_URL ? ` at ${API_BASE_URL}` : " through the Vite development proxy"}. Check the backend and API URL.`,
+        null,
+        "network",
       );
     }
     throw error;
@@ -467,12 +736,42 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const response = await fetchApi(path, { ...init, method, headers });
   const payload = await readPayload(response);
   if (!response.ok) {
+    if (response.status === 401 && !path.startsWith("/api/auth/")) {
+      notifySessionExpired();
+    }
+    const message = httpErrorMessage(
+      payload,
+      response.status,
+      `API request failed with status ${response.status}.`,
+    );
+    throw new ApiError(message, response.status, "http");
+  }
+  return payload as T;
+}
+
+export async function exportScenarioReport(
+  projectId: string,
+  scenarioId: string,
+  format: "pdf" | "xlsx" | "csv",
+): Promise<{ blob: Blob; filename: string }> {
+  const path = `/api/reports/projects/${encodeURIComponent(projectId)}/scenarios/${encodeURIComponent(scenarioId)}/export?format=${format}`;
+  const response = await fetchApi(path);
+  if (!response.ok) {
+    const payload = await readPayload(response);
+    if (response.status === 401) notifySessionExpired();
     throw new ApiError(
-      messageFromPayload(payload, `API request failed with status ${response.status}.`),
+      httpErrorMessage(
+        payload,
+        response.status,
+        `Report export failed (${response.status}).`,
+      ),
       response.status,
     );
   }
-  return payload as T;
+  const disposition = response.headers.get("content-disposition") ?? "";
+  const filename = disposition.match(/filename="([^"]+)"/)?.[1]
+    ?? `carbonwise-report.${format}`;
+  return { blob: await response.blob(), filename };
 }
 
 export async function getCsrfToken(): Promise<string> {
@@ -480,7 +779,11 @@ export async function getCsrfToken(): Promise<string> {
   const payload: unknown = await readPayload(response);
   if (!response.ok) {
     throw new ApiError(
-      messageFromPayload(payload, `Could not initialize API security (HTTP ${response.status}).`),
+      httpErrorMessage(
+        payload,
+        response.status,
+        `Could not initialize API security (HTTP ${response.status}).`,
+      ),
       response.status,
     );
   }
@@ -644,7 +947,11 @@ export async function uploadDataset(
       }
       reject(
         new ApiError(
-          messageFromPayload(payload, `Dataset upload failed with status ${xhr.status}.`),
+          httpErrorMessage(
+            payload,
+            xhr.status,
+            `Dataset upload failed with status ${xhr.status}.`,
+          ),
           xhr.status,
         ),
       );
@@ -652,7 +959,9 @@ export async function uploadDataset(
     xhr.addEventListener("error", () => {
       reject(
         new ApiError(
-          `Could not connect to the CARBONWISE API at ${API_BASE_URL}. Check the backend and API URL.`,
+          `Could not connect to the CARBONWISE API${API_BASE_URL ? ` at ${API_BASE_URL}` : " through the Vite development proxy"}. Check the backend and API URL.`,
+          null,
+          "network",
         ),
       );
     });
@@ -930,10 +1239,24 @@ export function renameProcessScenario(
   projectId: string,
   scenarioId: string,
   name: string,
+  notes?: string | null,
 ): Promise<ProcessScenario> {
   return request(
     `/api/process/projects/${encodeURIComponent(projectId)}/scenarios/${encodeURIComponent(scenarioId)}`,
-    { method: "PATCH", body: JSON.stringify({ name }) },
+    {
+      method: "PATCH",
+      body: JSON.stringify(notes === undefined ? { name } : { name, notes }),
+    },
+  );
+}
+
+export function duplicateProcessScenario(
+  projectId: string,
+  scenarioId: string,
+): Promise<ProcessScenario> {
+  return request(
+    `/api/process/projects/${encodeURIComponent(projectId)}/scenarios/${encodeURIComponent(scenarioId)}/duplicate`,
+    { method: "POST" },
   );
 }
 
@@ -944,6 +1267,46 @@ export async function deleteProcessScenario(
   await request<void>(
     `/api/process/projects/${encodeURIComponent(projectId)}/scenarios/${encodeURIComponent(scenarioId)}`,
     { method: "DELETE" },
+  );
+}
+
+export function runEngineeringCalculation(
+  projectId: string,
+  scenarioId: string,
+  calculationType: EngineeringCalculationType,
+  analysisInputs: Record<string, unknown> = {},
+): Promise<CalculationRun> {
+  return request(
+    `/api/process/projects/${encodeURIComponent(projectId)}/scenarios/${encodeURIComponent(scenarioId)}/calculations`,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        calculation_type: calculationType,
+        analysis_inputs: analysisInputs,
+      }),
+    },
+  );
+}
+
+export function listEngineeringCalculations(
+  projectId: string,
+  scenarioId: string,
+): Promise<CalculationRun[]> {
+  return request(
+    `/api/process/projects/${encodeURIComponent(projectId)}/scenarios/${encodeURIComponent(scenarioId)}/calculations`,
+  );
+}
+
+export function compareProcessScenarios(
+  projectId: string,
+  scenarioIds: string[],
+): Promise<ScenarioComparisonResult> {
+  return request(
+    `/api/process/projects/${encodeURIComponent(projectId)}/scenarios/compare`,
+    {
+      method: "POST",
+      body: JSON.stringify({ scenario_ids: scenarioIds }),
+    },
   );
 }
 
@@ -960,6 +1323,170 @@ export function getModelAvailability(): Promise<ModelAvailability> {
   return request("/api/ml/availability");
 }
 
+export function listScientificParameters(projectId: string): Promise<ScientificParameter[]> {
+  return request(
+    `/api/projects/${encodeURIComponent(projectId)}/scientific-parameters`,
+  );
+}
+
+export function createScientificParameter(
+  projectId: string,
+  input: {
+    parameter_name: string;
+    description: string | null;
+    value: string | null;
+    value_type: "numeric" | "qualitative";
+    unit: string | null;
+    source_classification: ScientificSourceClassification;
+    literature_reference_case_id: string | null;
+    source_doi: string | null;
+    document_identifier: string | null;
+    source_url: string | null;
+    source_location: string | null;
+    acquisition_method: string | null;
+    confidence: "high" | "medium" | "low" | "unassessed";
+    calculation_run_id: string | null;
+    context: Record<string, unknown>;
+    limitations: string[];
+    notes: string | null;
+  },
+): Promise<ScientificParameter> {
+  return request(
+    `/api/projects/${encodeURIComponent(projectId)}/scientific-parameters`,
+    { method: "POST", body: JSON.stringify(input) },
+  );
+}
+
+export function reviewScientificParameter(
+  projectId: string,
+  parameterId: string,
+  input: {
+    decision: "verified" | "rejected";
+    reviewer_note: string;
+    confidence: "high" | "medium" | "low" | "unassessed";
+  },
+): Promise<ScientificParameter> {
+  return request(
+    `/api/projects/${encodeURIComponent(projectId)}/scientific-parameters/${encodeURIComponent(parameterId)}/review`,
+    { method: "POST", body: JSON.stringify(input) },
+  );
+}
+
+export function getEngineeringDesignBasis(
+  projectId: string,
+): Promise<DesignBasisResponse> {
+  return request(
+    `/api/projects/${encodeURIComponent(projectId)}/engineering-design-basis`,
+  );
+}
+
+export function saveEngineeringDesignBasisVersion(
+  projectId: string,
+  input: {
+    base_version: number | null;
+    sections: Record<string, Record<string, Omit<DesignBasisField, "status"> & {
+      status: Exclude<ScientificEvidenceStatus, "verified" | "partially_verified">;
+    }>>;
+  },
+): Promise<DesignBasisVersion> {
+  return request(
+    `/api/projects/${encodeURIComponent(projectId)}/engineering-design-basis/versions`,
+    { method: "POST", body: JSON.stringify(input) },
+  );
+}
+
+export function getDataGapReport(projectId: string): Promise<DataGapReport> {
+  return request(`/api/projects/${encodeURIComponent(projectId)}/data-gaps`);
+}
+
+export function getScientificValidationReport(): Promise<Record<string, unknown>> {
+  return request("/api/scientific-validation/report");
+}
+
+export function getScientificParameterRegistry(): Promise<Record<string, unknown>> {
+  return request("/api/scientific-validation/parameter-registry");
+}
+
+export function getScientificDataCatalogue(): Promise<Record<string, unknown>> {
+  return request("/api/scientific-validation/catalogue");
+}
+
+export function getScientificCohortReconciliation(): Promise<Record<string, unknown>> {
+  return request("/api/scientific-validation/cohort-reconciliation");
+}
+
+export function getScientificLiteratureValidation(): Promise<Record<string, unknown>> {
+  return request("/api/scientific-validation/literature");
+}
+
+export function listScientificParameterTemplates(
+  projectId: string,
+): Promise<{ templates: ScientificParameterTemplate[] }> {
+  return request(
+    `/api/projects/${encodeURIComponent(projectId)}/scientific-foundation/templates`,
+  );
+}
+
+export async function downloadScientificParameterTemplate(
+  projectId: string,
+  templateName: ScientificParameterTemplate["name"],
+): Promise<void> {
+  const path = `/api/projects/${encodeURIComponent(projectId)}/scientific-parameter-templates/${encodeURIComponent(templateName)}`;
+  const response = await fetchApi(path);
+  if (!response.ok) {
+    const payload = await readPayload(response);
+    if (response.status === 401) notifySessionExpired();
+    throw new ApiError(
+      httpErrorMessage(payload, response.status, "Template download failed."),
+      response.status,
+    );
+  }
+  const blob = await response.blob();
+  const objectUrl = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = objectUrl;
+  link.download = `${templateName}.csv`;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(objectUrl);
+}
+
+export async function downloadScientificParameterExport(projectId: string): Promise<void> {
+  const path = `/api/projects/${encodeURIComponent(projectId)}/scientific-parameters/export`;
+  const response = await fetchApi(path);
+  if (!response.ok) {
+    const payload = await readPayload(response);
+    if (response.status === 401) notifySessionExpired();
+    throw new ApiError(
+      httpErrorMessage(payload, response.status, "Scientific registry export failed."),
+      response.status,
+    );
+  }
+  const objectUrl = URL.createObjectURL(await response.blob());
+  const link = document.createElement("a");
+  link.href = objectUrl;
+  link.download = "scientific_parameter_registry.csv";
+  document.body.append(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(objectUrl);
+}
+
+export function importScientificParameters(
+  projectId: string,
+  templateName: ScientificParameterTemplate["name"],
+  csvContent: string,
+): Promise<{ imported_count: number; parameter_records: ScientificParameter[] }> {
+  return request(
+    `/api/projects/${encodeURIComponent(projectId)}/scientific-parameters/import`,
+    {
+      method: "POST",
+      body: JSON.stringify({ template_name: templateName, csv_content: csvContent }),
+    },
+  );
+}
+
 export function listModelRegistry(): Promise<ModelRegistryEntry[]> {
   return request("/api/ml/models");
 }
@@ -969,10 +1496,378 @@ export function requestPrediction(input: {
   model_id: string | null;
   feature_inputs: Record<string, string | number | null>;
   input_units: Record<string, string | null>;
-}): Promise<never> {
+}): Promise<Record<string, unknown>> {
   return request("/api/ml/predict", {
     method: "POST",
     body: JSON.stringify(input),
+  });
+}
+
+export interface MP8AdsorbentCandidate {
+  id: string;
+  project_id: string;
+  name: string;
+  amine: string | null;
+  support: string | null;
+  properties: Record<string, unknown>;
+  evidence: Record<string, unknown>;
+  ranking_result: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface MP8OptimizationRun {
+  id: string;
+  project_id: string;
+  scenario_id: string | null;
+  objective: string;
+  status: "ready" | "blocked";
+  input_snapshot: Record<string, unknown>;
+  input_hash: string;
+  method: Record<string, unknown>;
+  results: Record<string, unknown>;
+  missing_inputs: string[];
+  warnings: string[];
+  created_at: string;
+}
+
+export interface MP8UncertaintyRun {
+  id: string;
+  project_id: string;
+  run_type: "one_at_a_time" | "monte_carlo";
+  status: "ready" | "blocked";
+  input_snapshot: Record<string, unknown>;
+  input_hash: string;
+  method: Record<string, unknown>;
+  results: Record<string, unknown>;
+  missing_inputs: string[];
+  warnings: string[];
+  created_at: string;
+}
+
+export interface MP8DecisionReport {
+  id: string;
+  project_id: string;
+  title: string;
+  report: Record<string, unknown>;
+  export_sha256: string;
+  created_at: string;
+}
+
+export function getMP8MlStatus(): Promise<Record<string, unknown>> {
+  return request("/api/mp8/ml/status");
+}
+
+export function listMP8Adsorbents(projectId: string): Promise<MP8AdsorbentCandidate[]> {
+  return request(`/api/mp8/projects/${encodeURIComponent(projectId)}/adsorbents`);
+}
+
+export function createMP8Adsorbent(projectId: string, payload: {
+  name: string;
+  amine: string | null;
+  support: string | null;
+  properties: Record<string, unknown>;
+  evidence: Record<string, unknown>;
+}): Promise<MP8AdsorbentCandidate> {
+  return request(`/api/mp8/projects/${encodeURIComponent(projectId)}/adsorbents`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function rankMP8Adsorbents(projectId: string, candidateIds: string[], weights: Record<string, number>): Promise<Record<string, unknown>> {
+  return request(`/api/mp8/projects/${encodeURIComponent(projectId)}/adsorbents/rank`, {
+    method: "POST",
+    body: JSON.stringify({ candidate_ids: candidateIds, weights }),
+  });
+}
+
+export function runMP8Optimization(projectId: string, payload: Record<string, unknown>): Promise<MP8OptimizationRun> {
+  return request(`/api/mp8/projects/${encodeURIComponent(projectId)}/optimizations`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function listMP8Optimizations(projectId: string): Promise<MP8OptimizationRun[]> {
+  return request(`/api/mp8/projects/${encodeURIComponent(projectId)}/optimizations`);
+}
+
+export function runMP8Uncertainty(projectId: string, payload: Record<string, unknown>): Promise<MP8UncertaintyRun> {
+  return request(`/api/mp8/projects/${encodeURIComponent(projectId)}/uncertainty`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function listMP8Uncertainty(projectId: string): Promise<MP8UncertaintyRun[]> {
+  return request(`/api/mp8/projects/${encodeURIComponent(projectId)}/uncertainty`);
+}
+
+export function createMP8DecisionReport(projectId: string, payload: Record<string, unknown>): Promise<MP8DecisionReport> {
+  return request(`/api/mp8/projects/${encodeURIComponent(projectId)}/decision-reports`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function listMP8DecisionReports(projectId: string): Promise<MP8DecisionReport[]> {
+  return request(`/api/mp8/projects/${encodeURIComponent(projectId)}/decision-reports`);
+}
+
+export interface MP3TEARun {
+  id: string;
+  project_id: string;
+  scenario_id: string | null;
+  status: "ready" | "blocked";
+  input_snapshot: Record<string, unknown>;
+  input_hash: string;
+  method: Record<string, unknown>;
+  results: Record<string, unknown>;
+  missing_inputs: string[];
+  warnings: string[];
+  created_at: string;
+}
+
+export interface MP3CarbonRun {
+  id: string;
+  project_id: string;
+  scenario_id: string | null;
+  status: "ready" | "blocked";
+  input_snapshot: Record<string, unknown>;
+  input_hash: string;
+  method: Record<string, unknown>;
+  results: Record<string, unknown>;
+  missing_inputs: string[];
+  warnings: string[];
+  created_at: string;
+}
+
+export function runMP3TEA(projectId: string, payload: Record<string, unknown>): Promise<MP3TEARun> {
+  return request(`/api/mp8/projects/${encodeURIComponent(projectId)}/tea-runs`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function listMP3TEA(projectId: string): Promise<MP3TEARun[]> {
+  return request(`/api/mp8/projects/${encodeURIComponent(projectId)}/tea-runs`);
+}
+
+export function runMP3Carbon(projectId: string, payload: Record<string, unknown>): Promise<MP3CarbonRun> {
+  return request(`/api/mp8/projects/${encodeURIComponent(projectId)}/carbon-runs`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function listMP3Carbon(projectId: string): Promise<MP3CarbonRun[]> {
+  return request(`/api/mp8/projects/${encodeURIComponent(projectId)}/carbon-runs`);
+}
+
+export interface MP3EnergyRun extends MP3CarbonRun {}
+
+export function runMP3Energy(projectId: string, payload: Record<string, unknown>): Promise<MP3EnergyRun> {
+  return request(`/api/mp8/projects/${encodeURIComponent(projectId)}/energy-runs`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function listMP3Energy(projectId: string): Promise<MP3EnergyRun[]> {
+  return request(`/api/mp8/projects/${encodeURIComponent(projectId)}/energy-runs`);
+}
+
+export interface MP3SensitivityRun extends MP3CarbonRun {}
+
+export function runMP3Sensitivity(projectId: string, payload: Record<string, unknown>): Promise<MP3SensitivityRun> {
+  return request(`/api/mp8/projects/${encodeURIComponent(projectId)}/sensitivity-runs`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function listMP3Sensitivity(projectId: string): Promise<MP3SensitivityRun[]> {
+  return request(`/api/mp8/projects/${encodeURIComponent(projectId)}/sensitivity-runs`);
+}
+
+export function comparePhase3Scenarios(projectId: string, scenarioIds: string[]): Promise<Record<string, unknown>> {
+  return request(`/api/mp8/projects/${encodeURIComponent(projectId)}/phase3/scenario-comparison`, {
+    method: "POST",
+    body: JSON.stringify({ scenario_ids: scenarioIds }),
+  });
+}
+
+export function runPareto(
+  projectId: string,
+  payload: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  return request(`/api/mp8/projects/${encodeURIComponent(projectId)}/pareto`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function runLangmuirIsotherm(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return request("/api/adsorption/langmuir", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function runFreundlichIsotherm(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return request("/api/adsorption/freundlich", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function runClausiusClapeyron(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return request("/api/adsorption/clausius-clapeyron", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function runDualExponentialKinetics(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return request("/api/adsorption/dual-exponential", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function runErgunPressureDrop(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return request("/api/adsorption/ergun-pressure-drop", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export interface VisualizationRun {
+  id: string;
+  calculation_type?: string;
+  objective?: string;
+  run_type?: string;
+  status: "ready" | "blocked";
+  calculation_version?: string;
+  input_hash: string;
+  input_snapshot?: Record<string, unknown>;
+  method: Record<string, unknown>;
+  assumptions?: Array<Record<string, unknown>>;
+  sources?: Array<Record<string, unknown>>;
+  warnings: string[];
+  missing_inputs: string[];
+  results: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface VisualizationSnapshot {
+  project_id: string;
+  scenario: {
+    id: string;
+    name: string;
+    industry_code: string;
+    input_snapshot: Record<string, unknown>;
+    validation_report: Record<string, unknown>;
+  };
+  engineering: VisualizationRun[];
+  adsorbents: Array<Record<string, unknown>>;
+  optimization: VisualizationRun[];
+  uncertainty: VisualizationRun[];
+  tea: VisualizationRun[];
+  carbon: VisualizationRun[];
+  ml: {
+    approvals: Array<Record<string, unknown>>;
+    training_runs: Array<Record<string, unknown>>;
+  };
+}
+
+export function getVisualizationSnapshot(projectId: string, scenarioId: string): Promise<VisualizationSnapshot> {
+  return request(
+    `/api/visualization/projects/${encodeURIComponent(projectId)}/scenarios/${encodeURIComponent(scenarioId)}`,
+  );
+}
+
+export interface MLDatasetValidation {
+  dataset_identifier: string;
+  dataset_sha256: string;
+  protected_dataset_hash_matches: boolean;
+  dimensions: { rows: number; columns: number };
+  target: Record<string, unknown>;
+  doi_group_count: number;
+  missing_values: Record<string, number>;
+  duplicate_row_count: number;
+  core_feature_manifest: Array<Record<string, unknown>>;
+  excluded_target_leakage_features: string[];
+  doi_feature_usage: string;
+  approval_status: "rejected";
+  approval_gate: string;
+  unresolved_evidence: string[];
+}
+
+export interface MLDatasetApproval {
+  id: string;
+  project_id: string;
+  dataset_identifier: string;
+  dataset_sha256: string;
+  status: "not_requested" | "pending_review" | "approved" | "rejected";
+  target_definition: Record<string, unknown>;
+  feature_manifest: Record<string, unknown>;
+  source_verification: Record<string, unknown>;
+  unresolved_evidence: string[];
+  review_note: string | null;
+  reviewer_user_id: string | null;
+  reviewed_at: string | null;
+  created_at: string;
+}
+
+export interface MLTrainingRun {
+  id: string;
+  project_id: string;
+  dataset_identifier: string;
+  dataset_sha256: string;
+  status: "blocked" | "completed" | "failed";
+  approval_gate: string;
+  cohort_fingerprint: string;
+  feature_manifest: Record<string, unknown>;
+  configuration: Record<string, unknown>;
+  fold_metrics: Record<string, unknown>;
+  summary_metrics: Record<string, unknown>;
+  baseline_comparison: Record<string, unknown>;
+  explainability: Record<string, unknown>;
+  applicability_domain: Record<string, unknown>;
+  reproducibility: Record<string, unknown>;
+  limitations: string[];
+  input_hash: string;
+  created_at: string;
+}
+
+export function getMLDatasetValidation(): Promise<MLDatasetValidation> {
+  return request("/api/ml/dataset-validation");
+}
+
+export function getPhase5MlStatus(): Promise<Record<string, unknown>> {
+  return request("/api/ml/phase5/status");
+}
+
+export function listMLDatasetApprovals(projectId: string): Promise<MLDatasetApproval[]> {
+  return request(`/api/ml/projects/${encodeURIComponent(projectId)}/dataset-approvals`);
+}
+
+export function requestMLDatasetApproval(projectId: string, payload: Record<string, unknown>): Promise<MLDatasetApproval> {
+  return request(`/api/ml/projects/${encodeURIComponent(projectId)}/dataset-approvals`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function listMLTrainingRuns(projectId: string): Promise<MLTrainingRun[]> {
+  return request(`/api/ml/projects/${encodeURIComponent(projectId)}/training-runs`);
+}
+
+export function runMLTraining(projectId: string, payload: Record<string, unknown>): Promise<MLTrainingRun> {
+  return request(`/api/ml/projects/${encodeURIComponent(projectId)}/training-runs`, {
+    method: "POST",
+    body: JSON.stringify(payload),
   });
 }
 

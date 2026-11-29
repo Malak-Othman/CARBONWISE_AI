@@ -2,7 +2,7 @@
 
 ## Status
 
-This document describes the implemented PostgreSQL schema and the broader proposed target schema. Tasks 4A–4C implement account/project/dataset processing, material records, and model metadata. Master Prompt 1 adds industry and project process-input registries plus scenario snapshots. The local PostgreSQL 19 database `carbonwise_ai` is at revision `20261125_04`; PostgreSQL integration tests and Alembic schema comparison have passed. Other schemas and tables below remain proposals. The browser-local project store is not imported into account records. Do not treat this limited implementation as production security.
+This document describes the implemented PostgreSQL schema and the broader proposed target schema. Tasks 4A–4C implement account/project/dataset processing, material records, and model metadata. Master Prompt 1 adds industry and project process-input registries plus scenario snapshots. The repository migration chain now reaches `20261126_06`; SQLite migration tests cover the complete chain. Existing PostgreSQL databases must apply the additive MP7 migration before using the scientific-foundation endpoints. Other schemas and tables below remain proposals. The browser-local project store is not imported into account records. Do not treat this limited implementation as production security.
 
 ### Implemented subset
 
@@ -15,11 +15,12 @@ This document describes the implemented PostgreSQL schema and the broader propos
 - `industry_registry`: seven built-in industry category labels.
 - `capture_technology_registry`: built-in scope label and project-scoped custom technology labels; no performance values.
 - `process_sources`, `gas_streams`, `literature_reference_cases`, `process_configurations`, `process_scenarios`: project/owner-scoped source and process input metadata, explicit dataset lineage, evidence status, and saved descriptive snapshots.
+- `scientific_parameter_records`, `engineering_design_basis_versions`: owner-scoped scientific values with source/review provenance, and append-only versioned pilot design-basis snapshots with required-input gap counts.
 - Owner-scoped project CRUD is enforced in the API; project IDs are not authorization tokens.
 - Dataset and scientific-data APIs scope every project-owned operation to the authenticated user and owned project. Inaccessible IDs return 404.
 - Migrations `20261125_01` and `_02` create users/projects and datasets. Additive migration `20261125_03` adds Task 4C metadata and reviewer flag; additive migration `20261125_04` adds Master Prompt 1 process records. Previously applied migrations were not changed.
 - Original uploads and processed JSONL artifacts are stored in private local storage outside the frontend, not in PostgreSQL. Database metadata stores opaque generated basenames, never public local paths.
-- No shared research, membership, experiment, analysis, or report tables are migrated. No process calculation, training, or inference service is implemented.
+- No shared research, membership, or experiment tables are migrated. Supported process calculations remain bounded preliminary accounting; model training and inference remain unavailable.
 
 ## Entity relationships
 
@@ -126,6 +127,56 @@ The additive `20261125_04` migration creates:
 | `process_scenarios` | Project-owned draft input snapshot with source/stream/reference/technology/configuration/material foreign keys and a missing-input/warning report. Source input IDs are mutually exclusive between gas stream and literature case. |
 
 All process records are owner-filtered by the API in addition to foreign-key integrity. The scenario snapshot is descriptive, not a process result. Total pressure and CO2 partial pressure remain separate values. No scientific defaults, unit conversion, process calculation, or verification is applied automatically.
+
+The additive `20261125_05` migration adds `calculation_runs`: project, owner, scenario, calculation type, ready/blocked status, calculation version, canonical snapshot SHA-256, immutable input snapshot, method, assumptions, sources, warnings, missing inputs, and results. Runs are restricted from deletion through the scenario foreign key.
+
+Master Prompt 3 reuses `calculation_runs`; no additional migration is required. Carbon, emissions, optimization, and economics requests persist the scenario snapshot plus explicitly supplied `analysis_inputs` in `input_snapshot`, preserving the complete calculation provenance.
+
+## Master Prompt 7 scientific foundation tables
+
+The additive `20261126_06` migration creates:
+
+| Table | Stored metadata and integrity rules |
+|---|---|
+| `scientific_parameter_records` | Project/owner-scoped scientific values, original value text and unit, source classification, DOI/document/URL/location, acquisition method, confidence, context, limitations, verification/review status, reviewer identity/note/time, and optional links to an existing literature case or immutable calculation run. New sourced records are not marked verified. |
+| `engineering_design_basis_versions` | Project/owner-scoped, monotonically versioned JSON snapshots of process definition, feed gas, adsorbent, operating conditions, and equipment. Stores the missing-required count, creator, and timestamp. The API only appends versions; stale `base_version` writes conflict. |
+
+Verified design-basis evidence can be inherited only from a linked scientific parameter record whose reviewer-gated evidence status is verified. Required missing, assumed, unverified, or source-incomplete values remain in the prioritized gap report. No scientific defaults are inserted. The two MP7 adsorbent calculations persist their exact latest-basis snapshot, version, values, units, source evidence, method, warnings, and input hash in the existing immutable `calculation_runs` table.
+
+## Master Prompt 8 AI and optimization tables
+
+The additive `20261127_07` migration creates project/owner-scoped:
+
+| Table | Stored metadata |
+|---|---|
+| `mp8_adsorbent_candidates` | Candidate name, amine/support identity, properties, evidence metadata, and the latest ranking explanation. |
+| `mp8_optimization_runs` | Optional scenario link, objective, ready/blocked status, canonical input snapshot and hash, method, results, missing inputs, and warnings. |
+| `mp8_uncertainty_runs` | OAT or Monte Carlo type, snapshot and hash, explicit method, results, missing inputs, and warnings. |
+| `mp8_decision_reports` | Report title, linked supporting snapshot, and canonical export SHA-256. |
+
+These tables are additive and reject project/owner mismatches through application authorization. No predictive artifact, adsorbent observation, optimization result, or economic value is automatically fabricated.
+
+## Master Prompt 2 scientific ML workflow tables
+
+The additive `20261128_08_scientific_ml_workflow.py` migration creates:
+
+| Table | Metadata |
+|---|---|
+| `ml_dataset_approvals` | Project/owner-scoped protected-dataset identifier and SHA-256, target definition, feature manifest, source verification, unresolved evidence, review state, reviewer, and timestamp. |
+| `ml_training_runs` | Project/owner-scoped blocked/completed/failed run state, approval gate, DOI-cohort fingerprint, feature manifest, configuration, fold and summary metrics, baseline comparison, explainability, applicability domain, reproducibility, limitations, and input hash. |
+
+These tables preserve existing model registry and evaluation structures. A completed training run does not change model-review or deployment eligibility.
+
+## Phase 3 optimization, TEA and carbon tables
+
+The additive `20261129_09_optimization_tea_carbon.py` migration creates:
+
+| Table | Metadata |
+|---|---|
+| `mp3_tea_runs` | Project/owner/scenario ownership, ready/blocked status, input snapshot and SHA-256, method, results, missing inputs, warnings, and timestamp. |
+| `mp3_carbon_runs` | Project/owner/scenario ownership, ready/blocked status, input snapshot and SHA-256, method, results, missing inputs, warnings, and timestamp. |
+
+Optimization and uncertainty runs remain in the existing MP8 tables. Existing historical records and design-basis/scenario data are not modified.
 
 ## Proposed broader DDL
 

@@ -1,0 +1,1 @@
+record_id,literature_reference_case_id,calculation_run_id,parameter_name,value,value_type,unit,source_classification,source_doi,document_identifier,source_url,source_location,acquisition_method,confidence,measurement_id,timestamp_utc,equipment_id,measurement_location,operating_mode,scenario_id,calibration_reference,limitations_json,notes

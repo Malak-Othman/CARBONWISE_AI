@@ -1,6 +1,8 @@
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
 
+import jwt
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
@@ -27,7 +29,7 @@ def api_context(tmp_path: Path):
         jwt_secret_key=SecretStr("test-only-" + "x" * 48),
         access_token_minutes=15,
         cookie_secure=False,
-        cors_origins=["http://testserver"],
+        cors_origins=["http://testserver", "http://localhost:5175"],
     )
     app = create_app(settings, session_factory)
     yield app, session_factory
@@ -117,6 +119,7 @@ def test_login_accepts_valid_credentials_and_rejects_invalid_password(client):
     assert success.status_code == 200
     assert success.cookies.get("carbonwise_access")
     assert client.cookies.get("carbonwise_access")
+    assert client.get("/api/auth/me").status_code == 200
 
     invalid_client = TestClient(client.app)
     invalid_token = obtain_csrf_token(invalid_client)
@@ -126,6 +129,89 @@ def test_login_accepts_valid_credentials_and_rejects_invalid_password(client):
         json={"email": "person@example.com", "password": "wrong password"},
     )
     assert failure.status_code == 401
+
+
+def test_actual_frontend_origin_passes_cors_and_preflight(client):
+    origin = "http://localhost:5175"
+    csrf = client.get("/api/auth/csrf", headers={"Origin": origin})
+    assert csrf.status_code == 200
+    assert csrf.headers["access-control-allow-origin"] == origin
+    assert csrf.headers["access-control-allow-credentials"] == "true"
+    set_cookie = csrf.headers["set-cookie"].lower()
+    assert "httponly" in set_cookie
+    assert "samesite=lax" in set_cookie
+    assert "; secure" not in set_cookie
+
+    csrf_token = csrf.json()["csrf_token"]
+    registration = client.post(
+        "/api/auth/register",
+        headers={"Origin": origin, "X-CSRF-Token": csrf_token},
+        json={"email": "vite-origin@example.com", "password": "secure test password 123"},
+    )
+    assert registration.status_code == 201
+    assert registration.headers["access-control-allow-origin"] == origin
+
+    login = client.post(
+        "/api/auth/login",
+        headers={"Origin": origin, "X-CSRF-Token": csrf_token},
+        json={"email": "vite-origin@example.com", "password": "secure test password 123"},
+    )
+    assert login.status_code == 200
+    assert login.headers["access-control-allow-origin"] == origin
+    access_cookie = next(
+        value
+        for value in login.headers.get_list("set-cookie")
+        if value.startswith("carbonwise_access=")
+    ).lower()
+    assert "httponly" in access_cookie
+    assert "samesite=lax" in access_cookie
+    assert "path=/" in access_cookie
+    assert "; secure" not in access_cookie
+    assert "domain=" not in access_cookie
+    assert client.get("/api/auth/me").status_code == 200
+
+    preflight = client.options(
+        "/api/auth/register",
+        headers={
+            "Origin": origin,
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "content-type,x-csrf-token",
+        },
+    )
+    assert preflight.status_code == 200
+    assert preflight.headers["access-control-allow-origin"] == origin
+    assert preflight.headers["access-control-allow-credentials"] == "true"
+
+
+def test_disallowed_origin_is_rejected_by_csrf_check(client):
+    token = obtain_csrf_token(client)
+    response = client.post(
+        "/api/auth/register",
+        headers={
+            "Origin": "http://untrusted.example",
+            "X-CSRF-Token": token,
+        },
+        json={"email": "origin@example.com", "password": "secure test password 123"},
+    )
+    assert response.status_code == 403
+    assert response.json()["detail"] == "Request origin is not allowed."
+
+
+def test_expired_access_cookie_is_rejected(client):
+    settings = client.app.state.settings
+    now = datetime.now(UTC)
+    expired_token = jwt.encode(
+        {
+            "sub": str(uuid4()),
+            "iat": now - timedelta(minutes=2),
+            "exp": now - timedelta(minutes=1),
+            "type": "access",
+        },
+        settings.jwt_secret_key.get_secret_value(),
+        algorithm="HS256",
+    )
+    client.cookies.set("carbonwise_access", expired_token)
+    assert client.get("/api/auth/me").status_code == 401
 
 
 def test_authentication_and_csrf_are_required_for_protected_operations(client):
@@ -256,6 +342,21 @@ def test_database_constraints_reject_duplicate_email_and_orphan_project(api_cont
         )
         with pytest.raises(IntegrityError):
             session.commit()
+
+
+def test_health_ready_and_request_id_header(client):
+    health = client.get("/health")
+    assert health.status_code == 200
+    assert health.json()["status"] == "ok"
+    assert len(health.headers["x-request-id"]) > 0
+
+    ready = client.get(
+        "/ready",
+        headers={"X-Request-ID": "release-readiness-test"},
+    )
+    assert ready.status_code == 200
+    assert ready.json()["status"] == "ready"
+    assert ready.headers["x-request-id"] == "release-readiness-test"
 
 
 def test_app_startup_does_not_create_database_tables(tmp_path: Path):

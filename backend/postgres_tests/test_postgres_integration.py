@@ -116,7 +116,7 @@ def postgres_runtime(tmp_path: Path) -> Iterator[PostgresRuntime]:
         database != "carbonwise_ai"
         or username != "postgres"
         or port != 5432
-        or         revision != "20261125_04"
+        or                 revision != "20261125_05"
         or not {
             "users",
             "projects",
@@ -136,6 +136,7 @@ def postgres_runtime(tmp_path: Path) -> Iterator[PostgresRuntime]:
             "literature_reference_cases",
             "process_configurations",
             "process_scenarios",
+            "calculation_runs",
             "alembic_version",
         }.issubset(tables)
     ):

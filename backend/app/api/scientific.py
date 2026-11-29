@@ -1,9 +1,15 @@
+import json
+import math
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 from uuid import UUID
 
+import pandas as pd
+import joblib
+
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi.responses import JSONResponse
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -13,6 +19,7 @@ from backend.app.api.deps import get_current_user, require_scientific_reviewer
 from backend.app.db.session import get_session
 from backend.app.models.dataset import Dataset
 from backend.app.models.ml import ModelComparison, ModelRegistryEntry
+from backend.app.models.ml_workflow import MLDatasetApproval, MLTrainingRun
 from backend.app.models.pipeline import (
     DatasetValidationReport,
     MaterialRecord,
@@ -37,7 +44,13 @@ from backend.app.schemas.scientific import (
     ModelRegistryRead,
     ModelReviewRequest,
     PredictionRequest,
+    PredictionAvailableRead,
     PredictionUnavailableRead,
+    MLDatasetApprovalRead,
+    MLDatasetApprovalRequest,
+    MLDatasetReviewRequest,
+    MLTrainingRequest,
+    MLTrainingRunRead,
     ProcessDatasetRequest,
     ProcessedDatasetRead,
     ProcessingStepRead,
@@ -51,6 +64,25 @@ from backend.app.services.scientific_pipeline import (
     ScientificPipelineError,
     build_processed_copy,
     read_processed_row,
+)
+from backend.app.services.ml_workflow import (
+    APPROVAL_GATE,
+    CORE_FEATURES,
+    MODELING_SHA256,
+    candidate_models,
+    canonical_hash,
+    cohort_fingerprint,
+    dataset_validation,
+    evaluate_with_groupkfold,
+    MODELING_DATASET,
+)
+from backend.app.services.scientific_validation import (
+    engineering_evidence,
+    literature_verification,
+    parameter_registry,
+    scientific_validation_report,
+    scientific_data_catalogue,
+    cohort_reconciliation,
 )
 
 router = APIRouter(tags=["scientific-data", "materials", "ml-registry"])
@@ -740,6 +772,36 @@ def create_material_from_dataset(
     return _material_read(material)
 
 
+@router.get("/ml/phase5/status")
+def phase5_ml_status(
+    _session: Session = Depends(get_session),
+    _user: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    root = Path(__file__).resolve().parents[3]
+    manifest_path = root / "artifacts" / "phase5" / "phase5_exploratory_manifest.json"
+    metrics_path = root / "reports" / "phase5" / "phase5_ml_metrics.json"
+    if not manifest_path.is_file() or not metrics_path.is_file():
+        return {
+            "status": "unavailable",
+            "primary_track": {"observation_count": 0, "doi_group_count": 0, "decision": "NO_TRAINING"},
+            "exploratory_track": {"observation_count": 0, "doi_group_count": 0, "decision": "NOT_RUN"},
+        }
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    metrics = json.loads(metrics_path.read_text(encoding="utf-8"))
+    return {
+        "status": "available",
+        "primary_track": metrics["track_a"],
+        "exploratory_track": {
+            **metrics["track_b"],
+            "selected_model": manifest["selected_model"],
+            "metrics": metrics["metrics"].get(manifest["selected_model"]),
+            "baseline_comparison": metrics["baseline_comparison"].get(manifest["selected_model"]),
+            "approval_status": "exploratory_not_approved",
+        },
+        "artifact": manifest,
+    }
+
+
 @router.get("/ml/availability", response_model=ModelAvailabilityRead)
 def model_availability(
     session: Session = Depends(get_session),
@@ -888,17 +950,346 @@ def list_model_comparisons(
 
 @router.post(
     "/ml/predict",
-    response_model=PredictionUnavailableRead,
-    status_code=status.HTTP_409_CONFLICT,
+    response_model=PredictionAvailableRead | PredictionUnavailableRead,
+    dependencies=[Depends(require_csrf)],
 )
 def request_prediction(
     payload: PredictionRequest,
     session: Session = Depends(get_session),
     user: User = Depends(get_current_user),
-) -> PredictionUnavailableRead:
+) -> PredictionAvailableRead | PredictionUnavailableRead | JSONResponse:
     if payload.project_id is not None:
         _owned_project(session, payload.project_id, user.id)
-    return PredictionUnavailableRead(
-        status="unavailable",
-        reason=PREDICTION_BLOCK_REASON,
+    artifact = Path(__file__).resolve().parents[3] / "artifacts" / "phase5" / "phase5_exploratory_best.joblib"
+    manifest_path = artifact.with_name("phase5_exploratory_manifest.json")
+    if not artifact.is_file() or not manifest_path.is_file():
+        return PredictionUnavailableRead(status="unavailable", reason=PREDICTION_BLOCK_REASON)
+
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    features = manifest["features"]
+    if not any(name in payload.feature_inputs for name in features):
+        return JSONResponse(
+            status_code=status.HTTP_409_CONFLICT,
+            content={"status": "unavailable", "reason": PREDICTION_BLOCK_REASON},
+        )
+    missing = [name for name in features if name not in payload.feature_inputs or payload.feature_inputs[name] is None]
+    if missing:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=f"Missing required exploratory-model features: {', '.join(missing)}.",
+        )
+
+    numeric_units = {
+        "organic_pct": "%",
+        "bet": "m2/g",
+        "pore_vol": "cm3/g",
+        "pore_diam": "nm",
+        "temp_c": "degC",
+        "co2_vol": "vol%",
+        "rh": "%",
+    }
+    warnings: list[str] = []
+    row: dict[str, Any] = {}
+    for name in features:
+        raw = payload.feature_inputs[name]
+        if name in numeric_units:
+            try:
+                number = float(raw)
+            except (TypeError, ValueError):
+                raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=f"{name} must be numeric.")
+            if not math.isfinite(number):
+                raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=f"{name} must be finite.")
+            supplied_unit = payload.input_units.get(name)
+            if supplied_unit not in {None, "", numeric_units[name]}:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail=f"{name} unit must be {numeric_units[name]} or omitted.",
+                )
+            if name == "organic_pct" and number > 100:
+                warnings.append("organic_pct exceeds 100%; review the adsorbent-basis definition.")
+            row[name] = number
+        else:
+            text = str(raw).strip()
+            if not text:
+                raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=f"{name} cannot be blank.")
+            row[name] = text
+
+    model = joblib.load(artifact)
+    frame = pd.DataFrame([row], columns=features)
+    try:
+        value = float(model.predict(frame)[0])
+    except Exception as error:
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Exploratory prediction failed: {type(error).__name__}.") from error
+    if not math.isfinite(value):
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Exploratory prediction was non-finite.")
+
+    return PredictionAvailableRead(
+        status="available",
+        model_status="exploratory",
+        model_name=manifest["selected_model"],
+        model_version="phase5-exploratory-v1",
+        predicted_co2_capacity_mmol_g=value,
+        output_unit="mmol/g",
+        applicability={
+            "status": "extrapolation_warning_required",
+            "observed_training_rows": manifest["observation_count"],
+            "doi_groups": manifest["doi_group_count"],
+            "features_used": features,
+            "warnings": warnings,
+        },
+        limitations=[
+            "EXPLORATORY — NOT SCIENTIFICALLY VALIDATED.",
+            "The workbook capacity target endpoint and original primary-source basis remain unresolved.",
+            "Not approved for publication, engineering optimization, or downstream investment decisions.",
+        ],
     )
+
+
+@router.get("/ml/dataset-validation")
+def get_ml_dataset_validation(
+    _session: Session = Depends(get_session),
+    _user: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    return dataset_validation()
+
+
+@router.get("/scientific-validation/report")
+def get_scientific_validation_report(
+    _session: Session = Depends(get_session),
+    _user: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    return scientific_validation_report()
+
+
+@router.get("/scientific-validation/parameter-registry")
+def get_scientific_parameter_registry(
+    _session: Session = Depends(get_session),
+    _user: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    return parameter_registry()
+
+
+@router.get("/scientific-validation/catalogue")
+def get_scientific_data_catalogue(
+    _session: Session = Depends(get_session),
+    _user: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    return scientific_data_catalogue()
+
+
+@router.get("/scientific-validation/cohort-reconciliation")
+def get_cohort_reconciliation(
+    _session: Session = Depends(get_session),
+    _user: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    return cohort_reconciliation()
+
+
+@router.get("/scientific-validation/literature")
+def get_scientific_literature_validation(
+    _session: Session = Depends(get_session),
+    _user: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    return literature_verification()
+
+
+@router.get("/scientific-validation/engineering-evidence")
+def get_scientific_engineering_evidence(
+    _session: Session = Depends(get_session),
+    _user: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    return engineering_evidence()
+
+
+@router.get("/ml/projects/{project_id}/dataset-approvals", response_model=list[MLDatasetApprovalRead])
+def list_ml_dataset_approvals(
+    project_id: UUID,
+    session: Session = Depends(get_session),
+    user: User = Depends(get_current_user),
+) -> list[MLDatasetApproval]:
+    _owned_project(session, project_id, user.id)
+    return list(session.scalars(
+        select(MLDatasetApproval)
+        .where(MLDatasetApproval.project_id == project_id, MLDatasetApproval.owner_id == user.id)
+        .order_by(MLDatasetApproval.created_at.desc())
+    ))
+
+
+@router.post("/ml/projects/{project_id}/dataset-approvals", response_model=MLDatasetApprovalRead, status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_csrf)])
+def request_ml_dataset_approval(
+    project_id: UUID,
+    payload: MLDatasetApprovalRequest,
+    session: Session = Depends(get_session),
+    user: User = Depends(get_current_user),
+) -> MLDatasetApproval:
+    _owned_project(session, project_id, user.id)
+    validation = dataset_validation()
+    if payload.dataset_sha256 != validation["dataset_sha256"]:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="The submitted dataset does not match the protected modeling dataset.")
+    row = MLDatasetApproval(
+        project_id=project_id,
+        owner_id=user.id,
+        dataset_identifier="data/processed/modeling_dataset.csv",
+        dataset_sha256=payload.dataset_sha256,
+        status="pending_review",
+        target_definition=payload.target_definition,
+        feature_manifest=payload.feature_manifest,
+        source_verification=payload.source_verification,
+        unresolved_evidence=payload.unresolved_evidence,
+    )
+    session.add(row)
+    session.commit()
+    session.refresh(row)
+    return row
+
+
+@router.post("/ml/projects/{project_id}/dataset-approvals/{approval_id}/review", response_model=MLDatasetApprovalRead, dependencies=[Depends(require_csrf)])
+def review_ml_dataset_approval(
+    project_id: UUID,
+    approval_id: UUID,
+    payload: MLDatasetReviewRequest,
+    session: Session = Depends(get_session),
+    reviewer: User = Depends(require_scientific_reviewer),
+) -> MLDatasetApproval:
+    project = session.scalar(select(Project).where(Project.id == project_id))
+    if project is None:
+        raise _not_found("Project")
+    row = session.scalar(
+        select(MLDatasetApproval).where(
+            MLDatasetApproval.id == approval_id,
+            MLDatasetApproval.project_id == project_id,
+        )
+    )
+    if row is None:
+        raise _not_found("ML dataset approval")
+    if row.status != "pending_review":
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Only pending dataset approvals can be reviewed.")
+    if payload.decision == "approve":
+        verification = row.source_verification
+        required = (
+            "primary_sources_verified",
+            "target_endpoint_verified",
+            "target_unit_verified",
+            "conditions_comparable",
+            "cycle_conditions_separated",
+        )
+        if row.unresolved_evidence or any(verification.get(key) is not True for key in required):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Scientific dataset approval remains blocked by unresolved source or target evidence.",
+            )
+    row.status = "approved" if payload.decision == "approve" else "rejected"
+    row.review_note = payload.note
+    row.reviewer_user_id = reviewer.id
+    row.reviewed_at = datetime.now(timezone.utc)
+    session.commit()
+    session.refresh(row)
+    return row
+
+
+@router.post("/ml/projects/{project_id}/training-runs", response_model=MLTrainingRunRead, status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_csrf)])
+def run_ml_training(
+    project_id: UUID,
+    payload: MLTrainingRequest,
+    session: Session = Depends(get_session),
+    user: User = Depends(get_current_user),
+) -> MLTrainingRun:
+    _owned_project(session, project_id, user.id)
+    validation = dataset_validation()
+    frame = pd.read_csv(MODELING_DATASET)
+    features = payload.features or CORE_FEATURES
+    if any(feature not in CORE_FEATURES for feature in features):
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Only the declared core feature manifest is eligible.")
+    approval = session.scalar(
+        select(MLDatasetApproval)
+        .where(
+            MLDatasetApproval.project_id == project_id,
+            MLDatasetApproval.owner_id == user.id,
+            MLDatasetApproval.dataset_identifier == payload.dataset_identifier,
+            MLDatasetApproval.dataset_sha256 == payload.dataset_sha256,
+            MLDatasetApproval.status == "approved",
+        )
+        .order_by(MLDatasetApproval.reviewed_at.desc())
+        .limit(1)
+    )
+    groups = frame["publication_group_for_split"].astype(str)
+    cohort = cohort_fingerprint(frame, features, "capacity", groups)
+    input_payload = payload.model_dump()
+    input_hash = canonical_hash(input_payload)
+    blocked = (
+        payload.dataset_sha256 != validation["dataset_sha256"]
+        or approval is None
+        or validation["scientifically_validated"] is not True
+        or validation["supervised_ml_eligible"] is not True
+    )
+    if blocked:
+        response = {
+            "status": "blocked",
+            "fold_metrics": {},
+            "summary_metrics": {},
+            "baseline_comparison": {},
+            "explainability": {},
+            "applicability_domain": {},
+            "reproducibility": {
+                "random_seed": payload.random_seed,
+                "groupkfold": {"strategy": "GroupKFold", "group_column": "publication_group_for_split"},
+                "model_candidates": ["DummyRegressor", "Ridge", "RandomForest", "XGBoost", "SVR", "MLP"],
+            },
+            "limitations": [
+                APPROVAL_GATE,
+                "No model was trained or registered as an approved deployment candidate.",
+            ],
+        }
+    else:
+        try:
+            response = evaluate_with_groupkfold(frame, features=features, random_seed=payload.random_seed, folds=payload.folds)
+            if response["status"] == "completed":
+                response["limitations"].append("Training was enabled only by an explicit scientific dataset approval.")
+        except (ValueError, RuntimeError) as error:
+            response = {
+                "status": "failed",
+                "fold_metrics": {},
+                "summary_metrics": {},
+                "baseline_comparison": {},
+                "explainability": {},
+                "applicability_domain": {},
+                "reproducibility": {"random_seed": payload.random_seed},
+                "limitations": [f"Training failed safely: {type(error).__name__}: {str(error)}"],
+            }
+    row = MLTrainingRun(
+        project_id=project_id,
+        owner_id=user.id,
+        dataset_identifier=payload.dataset_identifier,
+        dataset_sha256=payload.dataset_sha256,
+        status=response["status"],
+        approval_gate=APPROVAL_GATE,
+        cohort_fingerprint=cohort,
+        feature_manifest={"features": features, "target": "CO2 Capacity (mmol/g)", "group_column": "publication_group_for_split"},
+        configuration={"random_seed": payload.random_seed, "folds": payload.folds, "strategy": "DOI-based GroupKFold"},
+        fold_metrics=response["fold_metrics"],
+        summary_metrics=response["summary_metrics"],
+        baseline_comparison=response["baseline_comparison"],
+        explainability=response["explainability"],
+        applicability_domain=response["applicability_domain"],
+        reproducibility=response["reproducibility"],
+        limitations=response["limitations"],
+        input_hash=input_hash,
+    )
+    session.add(row)
+    session.commit()
+    session.refresh(row)
+    return row
+
+
+@router.get("/ml/projects/{project_id}/training-runs", response_model=list[MLTrainingRunRead])
+def list_ml_training_runs(
+    project_id: UUID,
+    session: Session = Depends(get_session),
+    user: User = Depends(get_current_user),
+) -> list[MLTrainingRun]:
+    _owned_project(session, project_id, user.id)
+    return list(session.scalars(
+        select(MLTrainingRun)
+        .where(MLTrainingRun.project_id == project_id, MLTrainingRun.owner_id == user.id)
+        .order_by(MLTrainingRun.created_at.desc())
+    ))

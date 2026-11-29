@@ -1,0 +1,5 @@
+stage,row_count,column_count,normalized_doi_group_count,excluded_doi_groups,formula_capacity_rows,notes
+raw,1336,30,52,"",92,"Target formulas preserved only in working/cleaned artifacts; raw workbook DOI strings are normalized for reconciliation."
+cleaned,1336,109,52,"",92,"Formula/audit status is separate from the modeling cohort."
+modeling,1241,25,50,"10.1016/j.seppur.2023.124580;10.1246/bcsj.20160286",92,"Formula-derived candidate rows and formula-associated exclusions are already absent from this candidate modeling population."
+primary_source_registry,1241,0,50,"",0,"Primary-source registry reconciles to 50 DOI groups and 1241 row assignments."

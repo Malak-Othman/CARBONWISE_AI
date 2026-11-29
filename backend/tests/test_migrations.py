@@ -43,6 +43,19 @@ def test_initial_migration_upgrades_and_downgrades_sqlite(tmp_path: Path):
             "literature_reference_cases",
             "process_configurations",
             "process_scenarios",
+            "calculation_runs",
+            "scientific_parameter_records",
+            "engineering_design_basis_versions",
+            "mp8_adsorbent_candidates",
+            "mp8_optimization_runs",
+            "mp8_uncertainty_runs",
+            "mp8_decision_reports",
+            "ml_dataset_approvals",
+            "ml_training_runs",
+            "mp3_tea_runs",
+            "mp3_carbon_runs",
+            "mp3_energy_runs",
+            "mp3_sensitivity_runs",
             "alembic_version",
         }.issubset(tables)
         assert "email" in {
@@ -99,5 +112,17 @@ def test_initial_migration_upgrades_and_downgrades_sqlite(tmp_path: Path):
         assert "model_registry" not in tables_after_rollback
         assert "industry_registry" not in tables_after_rollback
         assert "process_scenarios" not in tables_after_rollback
+        assert "scientific_parameter_records" not in tables_after_rollback
+        assert "engineering_design_basis_versions" not in tables_after_rollback
+        assert "mp8_adsorbent_candidates" not in tables_after_rollback
+        assert "mp8_optimization_runs" not in tables_after_rollback
+        assert "mp8_uncertainty_runs" not in tables_after_rollback
+        assert "mp8_decision_reports" not in tables_after_rollback
+        assert "ml_dataset_approvals" not in tables_after_rollback
+        assert "ml_training_runs" not in tables_after_rollback
+        assert "mp3_tea_runs" not in tables_after_rollback
+        assert "mp3_carbon_runs" not in tables_after_rollback
+        assert "mp3_energy_runs" not in tables_after_rollback
+        assert "mp3_sensitivity_runs" not in tables_after_rollback
     finally:
         engine.dispose()

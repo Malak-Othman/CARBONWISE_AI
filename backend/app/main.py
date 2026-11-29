@@ -1,10 +1,27 @@
+import logging
+import uuid
 from collections.abc import Callable
+from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from backend.app.api import auth, datasets, process_design, projects, scientific
+from backend.app.api import (
+    auth,
+    datasets,
+    engineering,
+    process_design,
+    projects,
+    reports,
+    scientific,
+    scientific_foundation,
+    mp8,
+    visualization,
+    adsorption_science,
+)
 from backend.app.core.config import Settings, get_settings
 from backend.app.db.session import make_session_factory
 
@@ -26,15 +43,47 @@ def create_app(
         allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["Content-Type", "X-CSRF-Token"],
     )
+
+    @app.middleware("http")
+    async def request_correlation(request: Request, call_next):
+        request_id = request.headers.get("X-Request-ID") or str(uuid.uuid4())
+        response = await call_next(request)
+        response.headers["X-Request-ID"] = request_id
+        logging.getLogger("carbonwise.request").info(
+            "method=%s path=%s status=%s request_id=%s",
+            request.method,
+            request.url.path,
+            response.status_code,
+            request_id,
+        )
+        return response
+
     app.include_router(auth.router, prefix="/api/auth")
     app.include_router(projects.router, prefix="/api/projects")
     app.include_router(datasets.router, prefix="/api")
     app.include_router(scientific.router, prefix="/api")
+    app.include_router(scientific_foundation.router, prefix="/api")
     app.include_router(process_design.router, prefix="/api/process")
+    app.include_router(engineering.router, prefix="/api")
+    app.include_router(reports.router, prefix="/api")
+    app.include_router(mp8.router, prefix="/api")
+    app.include_router(visualization.router, prefix="/api")
+    app.include_router(adsorption_science.router, prefix="/api")
 
     @app.get("/health", tags=["health"])
     def health() -> dict[str, str]:
         return {"status": "ok"}
+
+    @app.get("/ready", tags=["health"])
+    def ready() -> dict[str, str]:
+        session_factory = app.state.session_factory
+        with session_factory() as session:
+            session.execute(text("SELECT 1"))
+        return {"status": "ready"}
+
+    frontend_dist = Path(__file__).resolve().parents[3] / "frontend" / "dist"
+    if frontend_dist.is_dir():
+        app.mount("/", StaticFiles(directory=frontend_dist, html=True), name="frontend")
 
     return app
 

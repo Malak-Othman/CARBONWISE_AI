@@ -1,22 +1,47 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 import {
   ApiError,
+  createProcessScenario,
   createProject,
   deleteProject,
+  deleteProcessScenario,
   getApiErrorMessage,
   getCurrentUser,
   getCsrfToken,
+  listCaptureTechnologies,
+  listEngineeringCalculations,
+  listIndustries,
+  listProcessScenarios,
   listProjects,
   loginAccount,
   logoutAccount,
+  renameProcessScenario,
   registerAccount,
+  subscribeToSessionExpired,
   updateProject,
+  type CaptureTechnology,
+  type Industry,
+  type IndustryCode,
+  type ProcessScenario,
   type Project,
   type User,
 } from "./api";
 import DatasetExplorer from "./DatasetExplorer";
 import MaterialLab from "./MaterialLab";
 import ProcessDesigner from "./ProcessDesigner";
+import MasterPrompt3Studio from "./MasterPrompt3Studio";
+import ReportsCenter from "./ReportsCenter";
+import ScenarioComparison from "./ScenarioComparison";
+import ScientificWorkspace from "./ScientificWorkspace";
+import ScientificFoundation from "./ScientificFoundation";
+import AIOptimizationWorkspace from "./AIOptimizationWorkspace";
+import Phase3Workspace from "./Phase3Workspace";
 
 type PageId =
   | "overview"
@@ -24,12 +49,14 @@ type PageId =
   | "dataset"
   | "materials"
   | "process"
+  | "foundation"
   | "optimizer"
-  | "pilot"
   | "impact"
   | "investment"
   | "scenarios"
-  | "reports";
+  | "reports"
+  | "visualization"
+  | "ai";
 
 type IconName =
   | "overview"
@@ -38,11 +65,12 @@ type IconName =
   | "materials"
   | "process"
   | "optimizer"
-  | "pilot"
   | "impact"
   | "investment"
   | "scenarios"
   | "reports"
+  | "visualization"
+  | "ai"
   | "chevron"
   | "menu"
   | "close"
@@ -65,12 +93,14 @@ const navigation: NavItem[] = [
   { id: "dataset", label: "Dataset Explorer", icon: "dataset" },
   { id: "materials", label: "AI Material Lab", icon: "materials" },
   { id: "process", label: "Process Designer", icon: "process" },
+  { id: "foundation", label: "Scientific Foundation", icon: "beaker" },
+  { id: "ai", label: "AI & Optimization", icon: "ai" },
   { id: "optimizer", label: "Capture Optimizer", icon: "optimizer" },
-  { id: "pilot", label: "Pilot Plant", icon: "pilot" },
   { id: "impact", label: "Carbon Impact", icon: "impact" },
   { id: "investment", label: "Investment Center", icon: "investment" },
   { id: "scenarios", label: "Scenario Comparison", icon: "scenarios" },
   { id: "reports", label: "Reports Center", icon: "reports" },
+  { id: "visualization", label: "Scientific Visualizations", icon: "visualization" },
 ];
 
 const descriptions: Record<PageId, string> = {
@@ -79,12 +109,14 @@ const descriptions: Record<PageId, string> = {
   dataset: "Upload and inspect project-owned CSV and Excel files.",
   materials: "Enter and compare traceable material properties; predictive models remain unavailable.",
   process: "Shape adsorption process configurations and operating assumptions.",
+  foundation: "Manage traceable scientific evidence, a versioned design basis, data gaps, and preliminary calculations.",
+  ai: "Govern predictive models, screen adsorbents, compare optimization and uncertainty results, and assemble traceable decisions.",
   optimizer: "Compare operating choices when calculation services are connected.",
-  pilot: "Organize pilot-scale plans, inputs, and review milestones.",
   impact: "Assess environmental boundaries and impact assumptions.",
   investment: "Structure economic inputs and investment scenarios.",
   scenarios: "Compare reviewed scenarios side by side.",
   reports: "Find and export project reports when reporting is connected.",
+  visualization: "Explore molecular, chemical, graph, process, and presentation visualizations.",
 };
 
 const placeholderDetails: Record<PageId, { title: string; detail: string }> = {
@@ -105,35 +137,44 @@ const placeholderDetails: Record<PageId, { title: string; detail: string }> = {
     detail:
       "Manage project-owned process inputs and compare scenario snapshots. Process calculations are not enabled.",
   },
-  optimizer: {
-    title: "Capture Optimizer is a placeholder",
+  foundation: {
+    title: "Scientific Foundation",
     detail:
-      "Optimization calculations and recommendations are not connected to this interface.",
+      "Traceable registry, evidence review, versioned design basis, and explicit data gaps.",
   },
-  pilot: {
-    title: "Pilot Plant is a placeholder",
+  ai: {
+    title: "AI & Optimization",
     detail:
-      "Pilot planning tools and operational data are not available in this interface.",
+      "Scientific-model governance and project-owned decision support with explicit blocked and missing-data states.",
+  },
+  optimizer: {
+    title: "Capture Optimizer",
+    detail:
+      "Optimization remains BLOCKED unless a validated process model, objective, bounds, constraints, and validation domain are supplied.",
   },
   impact: {
-    title: "Carbon Impact is a placeholder",
+    title: "Carbon Impact",
     detail:
-      "No lifecycle boundaries, emissions factors, or impact calculations are connected.",
+      "Carbon accounting requires explicit capture, baseline, storage/recovery allocations, and indirect-emissions inputs.",
   },
   investment: {
-    title: "Investment Center is a placeholder",
+    title: "Investment Center",
     detail:
-      "No costs, financial assumptions, or investment results are displayed.",
+      "NPV/payback results require traceable CAPEX, OPEX, lifetime, discount-rate, and cash-flow inputs.",
   },
   scenarios: {
-    title: "Scenario Comparison is a placeholder",
+    title: "Scenario Comparison",
     detail:
-      "Scenario storage and comparison are not implemented. No results are fabricated.",
+      "Compare traceable scenario calculations; no model prediction or validated optimization is fabricated.",
   },
   reports: {
     title: "Reports Center is a placeholder",
     detail:
       "Report indexing and export are not connected to this interface.",
+  },
+  visualization: {
+    title: "",
+    detail: "",
   },
 };
 
@@ -200,12 +241,6 @@ function Icon({
         <path d="M16 7h3v3" />
       </>
     ),
-    pilot: (
-      <>
-        <path d="M5 21V8l7-5 7 5v13" />
-        <path d="M9 21v-6h6v6M9 9h.01M15 9h.01M12 9h.01" />
-      </>
-    ),
     impact: (
       <>
         <circle cx="12" cy="12" r="8.5" />
@@ -230,6 +265,21 @@ function Icon({
       <>
         <path d="M6 3.5h8l4 4V20a1.5 1.5 0 0 1-1.5 1.5h-10A1.5 1.5 0 0 1 5 20V5a1.5 1.5 0 0 1 1-1.5Z" />
         <path d="M14 3.5V8h4M8 12h8M8 16h8" />
+      </>
+    ),
+    visualization: (
+      <>
+        <circle cx="12" cy="12" r="3" />
+        <path d="M12 3v6M12 15v6M3 12h6M15 12h6" />
+        <circle cx="12" cy="12" r="8" strokeDasharray="3 3" />
+      </>
+    ),
+    ai: (
+      <>
+        <circle cx="8" cy="8" r="2.5" />
+        <circle cx="16" cy="8" r="2.5" />
+        <circle cx="12" cy="16" r="2.5" />
+        <path d="M10.2 9.5l1.1 4M13.8 9.5l-1.1 4M10.5 8h3" />
       </>
     ),
     chevron: <path d="m9 18 6-6-6-6" />,
@@ -296,6 +346,453 @@ function Brand({ compact = false }: { compact?: boolean }) {
   );
 }
 
+function ProjectScenarioManager({
+  projectId,
+  activeScenarioId,
+  onSelectActiveScenario,
+  startWithCreateForm,
+  onCreateFormVisibilityChange,
+  onOpenProcessDesigner,
+  onUnsavedChangesChange,
+}: {
+  projectId: string;
+  activeScenarioId: string | null;
+  onSelectActiveScenario: (projectId: string, scenarioId: string | null) => void;
+  startWithCreateForm: boolean;
+  onCreateFormVisibilityChange: (open: boolean) => void;
+  onOpenProcessDesigner: () => void;
+  onUnsavedChangesChange: (source: string, dirty: boolean) => void;
+}) {
+  const [scenarios, setScenarios] = useState<ProcessScenario[]>([]);
+  const [industries, setIndustries] = useState<Industry[]>([]);
+  const [technologies, setTechnologies] = useState<CaptureTechnology[]>([]);
+  const [loadedProjectId, setLoadedProjectId] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [savingAction, setSavingAction] = useState<string | null>(null);
+  const [showCreateForm, setShowCreateForm] = useState(startWithCreateForm);
+  const [name, setName] = useState("");
+  const [description, setDescription] = useState("");
+  const [industryCode, setIndustryCode] = useState<IndustryCode | "">("");
+  const [technologyCode, setTechnologyCode] = useState("");
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editName, setEditName] = useState("");
+  const [editDescription, setEditDescription] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const editingScenario = scenarios.find((scenario) => scenario.id === editingId);
+  const editingDescription =
+    typeof editingScenario?.input_snapshot.notes === "string"
+      ? editingScenario.input_snapshot.notes
+      : "";
+  const hasUnsavedScenarioInputs =
+    (showCreateForm &&
+      [name, description, industryCode, technologyCode].some((value) =>
+        Boolean(value.trim()),
+      )) ||
+    Boolean(
+      editingScenario &&
+        (editName !== editingScenario.name || editDescription !== editingDescription),
+    );
+
+  useEffect(() => {
+    const source = `scenario-manager:${projectId}`;
+    onUnsavedChangesChange(source, hasUnsavedScenarioInputs);
+    return () => onUnsavedChangesChange(source, false);
+  }, [hasUnsavedScenarioInputs, onUnsavedChangesChange, projectId]);
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setLoadedProjectId(null);
+    setError(null);
+    Promise.all([
+      listIndustries(),
+      listCaptureTechnologies(projectId),
+      listProcessScenarios(projectId),
+    ])
+      .then(([industryRows, technologyRows, scenarioRows]) => {
+        if (!active) return;
+        setIndustries(industryRows);
+        setTechnologies(technologyRows);
+        setScenarios(scenarioRows);
+        setLoadedProjectId(projectId);
+      })
+      .catch((loadError: unknown) => {
+        if (active) setError(getApiErrorMessage(loadError));
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [projectId]);
+
+  useEffect(() => {
+    if (loadedProjectId !== projectId) return;
+    const nextActiveScenarioId = scenarios.some(
+      (scenario) => scenario.id === activeScenarioId,
+    )
+      ? activeScenarioId
+      : scenarios[0]?.id ?? null;
+    if (nextActiveScenarioId !== activeScenarioId) {
+      onSelectActiveScenario(projectId, nextActiveScenarioId);
+    }
+  }, [
+    activeScenarioId,
+    loadedProjectId,
+    onSelectActiveScenario,
+    projectId,
+    scenarios,
+  ]);
+
+  async function submitCreate(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!industryCode || !technologyCode) return;
+    setSavingAction("create");
+    setError(null);
+    setNotice(null);
+    try {
+      const created = await createProcessScenario(projectId, {
+        name: name.trim(),
+        industry_code: industryCode,
+        source_id: null,
+        gas_stream_id: null,
+        literature_case_id: null,
+        technology_code: technologyCode,
+        configuration_id: null,
+        material_id: null,
+        operating_overrides: {},
+        notes: description.trim() || null,
+      });
+      const refreshed = await listProcessScenarios(projectId);
+      setScenarios(refreshed);
+      onSelectActiveScenario(projectId, created.id);
+      setName("");
+      setDescription("");
+      setIndustryCode("");
+      setTechnologyCode("");
+      setShowCreateForm(false);
+      onCreateFormVisibilityChange(false);
+      setNotice(
+        "Scenario created as an incomplete draft. No engineering conditions or performance results were populated.",
+      );
+    } catch (createError: unknown) {
+      setError(getApiErrorMessage(createError));
+    } finally {
+      setSavingAction(null);
+    }
+  }
+
+  async function saveScenarioEdit(scenario: ProcessScenario) {
+    if (!editName.trim()) {
+      setError("Enter a scenario name.");
+      return;
+    }
+    setSavingAction(`edit-${scenario.id}`);
+    setError(null);
+    setNotice(null);
+    try {
+      const updated = await renameProcessScenario(
+        projectId,
+        scenario.id,
+        editName.trim(),
+        editDescription.trim() || null,
+      );
+      setScenarios((current) =>
+        current.map((item) => (item.id === updated.id ? updated : item)),
+      );
+      setEditingId(null);
+      setNotice("Scenario name and description updated.");
+    } catch (editError: unknown) {
+      setError(getApiErrorMessage(editError));
+    } finally {
+      setSavingAction(null);
+    }
+  }
+
+  async function removeScenario(scenario: ProcessScenario) {
+    if (
+      !window.confirm(
+        `Delete "${scenario.name}"? Scenarios with saved calculation runs cannot be deleted.`,
+      )
+    ) {
+      return;
+    }
+    setSavingAction(`delete-${scenario.id}`);
+    setError(null);
+    setNotice(null);
+    try {
+      const runs = await listEngineeringCalculations(projectId, scenario.id);
+      if (runs.length > 0) {
+        throw new Error(
+          "This scenario has saved calculation runs and cannot be deleted.",
+        );
+      }
+      await deleteProcessScenario(projectId, scenario.id);
+      const refreshed = await listProcessScenarios(projectId);
+      setScenarios(refreshed);
+      if (editingId === scenario.id) setEditingId(null);
+      setNotice("Scenario deleted.");
+    } catch (deleteError: unknown) {
+      setError(getApiErrorMessage(deleteError));
+    } finally {
+      setSavingAction(null);
+    }
+  }
+
+  return (
+    <section className="project-scenario-manager" aria-labelledby="project-scenarios-heading">
+      <div className="project-scenario-manager__heading">
+        <div>
+          <div className="section-kicker">PROJECT CONFIGURATIONS</div>
+          <h3 id="project-scenarios-heading">Scenarios</h3>
+          <p>
+            Each scenario is a project-owned draft. Creating one does not validate
+            a design or add engineering inputs.
+          </p>
+        </div>
+        <div className="project-scenario-manager__actions">
+          <button
+            className="button button--secondary"
+            type="button"
+            onClick={onOpenProcessDesigner}
+          >
+            Open Process Designer
+          </button>
+          <button
+            className="button button--primary"
+            type="button"
+            onClick={() => {
+              const next = !showCreateForm;
+              setShowCreateForm(next);
+              onCreateFormVisibilityChange(next);
+            }}
+          >
+            {showCreateForm ? "Cancel" : "Create Scenario"}
+          </button>
+        </div>
+      </div>
+
+      {error && <p className="project-scenario-manager__message project-scenario-manager__message--error" role="alert">{error}</p>}
+      {notice && <p className="project-scenario-manager__message" role="status">{notice}</p>}
+
+      {showCreateForm && (
+        <form className="project-scenario-form surface-card" onSubmit={submitCreate}>
+          <div>
+            <h4>Create a scenario draft</h4>
+            <p>
+              Industry and capture technology are required by the existing
+              scenario model. No stream, operating conditions, material
+              properties, or calculated results are supplied here.
+            </p>
+          </div>
+          <label className="field-label" htmlFor="project-scenario-name">Scenario name</label>
+          <input
+            id="project-scenario-name"
+            required
+            maxLength={160}
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+          />
+          <label className="field-label" htmlFor="project-scenario-description">
+            Description <span>Optional</span>
+          </label>
+          <textarea
+            id="project-scenario-description"
+            rows={3}
+            maxLength={4000}
+            value={description}
+            onChange={(event) => setDescription(event.target.value)}
+          />
+          <label className="field-label" htmlFor="project-scenario-industry">Industry</label>
+          <select
+            id="project-scenario-industry"
+            required
+            value={industryCode}
+            onChange={(event) => {
+              const selected = industries.find((industry) => industry.code === event.target.value);
+              setIndustryCode(selected?.code ?? "");
+            }}
+          >
+            <option value="">Select an industry</option>
+            {industries.map((industry) => (
+              <option key={industry.code} value={industry.code}>{industry.name}</option>
+            ))}
+          </select>
+          <label className="field-label" htmlFor="project-scenario-technology">Capture technology</label>
+          <select
+            id="project-scenario-technology"
+            required
+            value={technologyCode}
+            onChange={(event) => setTechnologyCode(event.target.value)}
+          >
+            <option value="">Select a capture technology</option>
+            {technologies.map((technology) => (
+              <option key={technology.code} value={technology.code}>{technology.name}</option>
+            ))}
+          </select>
+          {technologies.length === 0 && !loading && (
+            <p className="project-scenario-manager__message">
+              No capture technology is available for this project. Add or review
+              one in Process Designer before creating a scenario.
+            </p>
+          )}
+          <div className="project-scenario-form__footer">
+            <span>Drafts may be incomplete; missing inputs remain explicit.</span>
+            <button
+              className="button button--primary"
+              type="submit"
+              disabled={loading || savingAction === "create" || technologies.length === 0}
+            >
+              {savingAction === "create" ? "Creating…" : "Create Scenario"}
+            </button>
+          </div>
+        </form>
+      )}
+
+      <label className="field-label project-scenario-manager__active-label" htmlFor="active-project-scenario">
+        Active scenario
+      </label>
+      <select
+        id="active-project-scenario"
+        value={activeScenarioId ?? ""}
+        disabled={loading || scenarios.length === 0}
+        onChange={(event) =>
+          onSelectActiveScenario(projectId, event.target.value || null)
+        }
+      >
+        <option value="">Select a scenario</option>
+        {scenarios.map((scenario) => (
+          <option key={scenario.id} value={scenario.id}>{scenario.name}</option>
+        ))}
+      </select>
+
+      {loading ? (
+        <div className="project-section-empty surface-card" role="status">
+          Loading project scenarios…
+        </div>
+      ) : scenarios.length === 0 ? (
+        <div className="project-section-empty surface-card">
+          <div className="empty-state__symbol"><Icon name="scenarios" size={21} /></div>
+          <span className="preview-badge">NO SCENARIOS</span>
+          <h3>No scenarios yet</h3>
+          <p>Create your first scenario to begin exploring process configurations.</p>
+        </div>
+      ) : (
+        <div className="project-scenario-list">
+          {scenarios.map((scenario) => {
+            const scenarioDescription =
+              typeof scenario.input_snapshot.notes === "string"
+                ? scenario.input_snapshot.notes
+                : "";
+            const isEditing = editingId === scenario.id;
+            return (
+              <article className="project-scenario-card surface-card" key={scenario.id}>
+                {isEditing ? (
+                  <div className="project-scenario-card__edit">
+                    <label className="field-label" htmlFor={`scenario-name-${scenario.id}`}>Scenario name</label>
+                    <input
+                      id={`scenario-name-${scenario.id}`}
+                      required
+                      maxLength={160}
+                      value={editName}
+                      onChange={(event) => setEditName(event.target.value)}
+                    />
+                    <label className="field-label" htmlFor={`scenario-description-${scenario.id}`}>Description</label>
+                    <textarea
+                      id={`scenario-description-${scenario.id}`}
+                      rows={2}
+                      maxLength={4000}
+                      value={editDescription}
+                      onChange={(event) => setEditDescription(event.target.value)}
+                    />
+                    <div className="project-scenario-card__actions">
+                      <button
+                        className="button button--quiet"
+                        type="button"
+                        disabled={savingAction === `edit-${scenario.id}`}
+                        onClick={() => setEditingId(null)}
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        className="button button--primary"
+                        type="button"
+                        disabled={savingAction === `edit-${scenario.id}`}
+                        onClick={() => void saveScenarioEdit(scenario)}
+                      >
+                        {savingAction === `edit-${scenario.id}` ? "Saving…" : "Save"}
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    <div className="project-scenario-card__content">
+                      <div className="project-scenario-card__title">
+                        <h4>{scenario.name}</h4>
+                        <span className="preview-badge">DRAFT</span>
+                        {activeScenarioId === scenario.id && (
+                          <span className="preview-badge">ACTIVE</span>
+                        )}
+                      </div>
+                      <p>{scenarioDescription || "No description provided."}</p>
+                      <span>
+                        {scenario.industry_code.replace(/_/g, " ")} ·{" "}
+                        {scenario.input_snapshot.capture_technology &&
+                        typeof scenario.input_snapshot.capture_technology === "object" &&
+                        "name" in scenario.input_snapshot.capture_technology
+                          ? String(scenario.input_snapshot.capture_technology.name)
+                          : scenario.technology_code}
+                      </span>
+                      <span>
+                        {scenario.validation_report.missing_inputs.length} missing
+                        input{scenario.validation_report.missing_inputs.length === 1 ? "" : "s"};
+                        validation not assessed
+                      </span>
+                    </div>
+                    <div className="project-scenario-card__actions">
+                      <button
+                        className="button button--secondary"
+                        type="button"
+                        disabled={activeScenarioId === scenario.id}
+                        aria-pressed={activeScenarioId === scenario.id}
+                        onClick={() => onSelectActiveScenario(projectId, scenario.id)}
+                      >
+                        {activeScenarioId === scenario.id ? "Active" : "Set active"}
+                      </button>
+                      <button
+                        className="button button--quiet"
+                        type="button"
+                        onClick={() => {
+                          setEditName(scenario.name);
+                          setEditDescription(scenarioDescription);
+                          setEditingId(scenario.id);
+                        }}
+                      >
+                        Edit
+                      </button>
+                      <button
+                        className="button button--quiet project-delete"
+                        type="button"
+                        disabled={savingAction === `delete-${scenario.id}`}
+                        onClick={() => void removeScenario(scenario)}
+                      >
+                        {savingAction === `delete-${scenario.id}` ? "Checking…" : "Delete"}
+                      </button>
+                    </div>
+                  </>
+                )}
+              </article>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
+}
+
 function App() {
   const [activePage, setActivePage] = useState<PageId>("overview");
   const [collapsed, setCollapsed] = useState(false);
@@ -306,12 +803,64 @@ function App() {
   const [datasetProjectId, setDatasetProjectId] = useState<string | null>(null);
   const [materialProjectId, setMaterialProjectId] = useState<string | null>(null);
   const [processProjectId, setProcessProjectId] = useState<string | null>(null);
+  const [scientificProjectId, setScientificProjectId] = useState<string | null>(null);
+  const [master3ProjectId, setMaster3ProjectId] = useState<string | null>(null);
+  const [reportsProjectId, setReportsProjectId] = useState<string | null>(null);
+  const [activeScenarioByProject, setActiveScenarioByProject] = useState<
+    Record<string, string>
+  >({});
+  const [dirtyInputSources, setDirtyInputSources] = useState<Set<string>>(
+    () => new Set(),
+  );
   const [authLoading, setAuthLoading] = useState(true);
   const [authError, setAuthError] = useState<string | null>(null);
   const [projectLoading, setProjectLoading] = useState(false);
   const [projectError, setProjectError] = useState<string | null>(null);
   const currentPage = navigation.find((item) => item.id === activePage)!;
   const activeProject = projects.find((project) => project.id === activeProjectId) ?? null;
+  const hasUnsavedInputs = dirtyInputSources.size > 0;
+
+  const reportUnsavedInputs = useCallback((source: string, dirty: boolean) => {
+    setDirtyInputSources((current) => {
+      const next = new Set(current);
+      if (dirty) next.add(source);
+      else next.delete(source);
+      return next;
+    });
+  }, []);
+
+  const selectActiveScenario = useCallback(
+    (projectId: string, scenarioId: string | null) => {
+      setActiveScenarioByProject((current) => {
+        if (scenarioId) return { ...current, [projectId]: scenarioId };
+        const next = { ...current };
+        delete next[projectId];
+        return next;
+      });
+    },
+    [],
+  );
+
+  useEffect(
+    () =>
+      subscribeToSessionExpired(() => {
+        setUser(null);
+        setProjects([]);
+        setActiveProjectId(null);
+        setDatasetProjectId(null);
+        setMaterialProjectId(null);
+        setProcessProjectId(null);
+        setScientificProjectId(null);
+        setMaster3ProjectId(null);
+        setReportsProjectId(null);
+        setActiveScenarioByProject({});
+        setDirtyInputSources(new Set());
+        setAuthError("Your session has expired. Please sign in again.");
+        setAuthLoading(false);
+        setProjectError(null);
+      }),
+    [],
+  );
 
   useEffect(() => {
     let active = true;
@@ -364,19 +913,73 @@ function App() {
   }, []);
 
   function navigateTo(page: PageId) {
+    const leavingCurrentView = page !== activePage || activeProjectId !== null;
+    if (
+      leavingCurrentView &&
+      hasUnsavedInputs &&
+      !window.confirm("You have unsaved inputs. Leave this page and discard them?")
+    ) {
+      return;
+    }
+    if (leavingCurrentView && hasUnsavedInputs) {
+      setDirtyInputSources(new Set());
+    }
+    let currentPageProjectId = activeProjectId;
+    if (!currentPageProjectId) {
+      switch (activePage) {
+        case "dataset":
+          currentPageProjectId = datasetProjectId;
+          break;
+        case "materials":
+          currentPageProjectId = materialProjectId;
+          break;
+        case "process":
+          currentPageProjectId = processProjectId;
+          break;
+        case "foundation":
+          currentPageProjectId = scientificProjectId;
+          break;
+        case "reports":
+          currentPageProjectId = reportsProjectId;
+          break;
+        case "ai":
+        case "impact":
+        case "optimizer":
+        case "investment":
+        case "scenarios":
+        case "visualization":
+          currentPageProjectId = master3ProjectId;
+          break;
+      }
+    }
     if (page === "dataset") {
       setDatasetProjectId(
-        activeProjectId ?? datasetProjectId ?? projects[0]?.id ?? null,
+        currentPageProjectId ?? datasetProjectId ?? projects[0]?.id ?? null,
       );
     }
     if (page === "materials") {
       setMaterialProjectId(
-        activeProjectId ?? datasetProjectId ?? materialProjectId ?? projects[0]?.id ?? null,
+        currentPageProjectId ?? materialProjectId ?? datasetProjectId ?? projects[0]?.id ?? null,
       );
     }
     if (page === "process") {
       setProcessProjectId(
-        activeProjectId ?? processProjectId ?? projects[0]?.id ?? null,
+        currentPageProjectId ?? processProjectId ?? projects[0]?.id ?? null,
+      );
+    }
+    if (page === "foundation") {
+      setScientificProjectId(
+        currentPageProjectId ?? scientificProjectId ?? projects[0]?.id ?? null,
+      );
+    }
+    if (["ai", "impact", "optimizer", "investment", "scenarios", "visualization"].includes(page)) {
+      setMaster3ProjectId(
+        currentPageProjectId ?? master3ProjectId ?? projects[0]?.id ?? null,
+      );
+    }
+    if (["reports", "scenarios"].includes(page)) {
+      setReportsProjectId(
+        currentPageProjectId ?? reportsProjectId ?? projects[0]?.id ?? null,
       );
     }
     setActivePage(page);
@@ -399,6 +1002,14 @@ function App() {
       setUser(session.user);
       setActivePage("overview");
       setActiveProjectId(null);
+      setDatasetProjectId(null);
+      setMaterialProjectId(null);
+      setProcessProjectId(null);
+      setScientificProjectId(null);
+      setMaster3ProjectId(null);
+      setReportsProjectId(null);
+      setActiveScenarioByProject({});
+      setDirtyInputSources(new Set());
       try {
         setProjectLoading(true);
         setProjects(await listProjects());
@@ -423,11 +1034,25 @@ function App() {
   }
 
   async function handleLogout() {
+    if (
+      hasUnsavedInputs &&
+      !window.confirm("You have unsaved inputs. Sign out and discard them?")
+    ) {
+      return;
+    }
     try {
       await logoutAccount();
       setUser(null);
       setProjects([]);
       setActiveProjectId(null);
+      setDatasetProjectId(null);
+      setMaterialProjectId(null);
+      setProcessProjectId(null);
+      setScientificProjectId(null);
+      setMaster3ProjectId(null);
+      setReportsProjectId(null);
+      setActiveScenarioByProject({});
+      setDirtyInputSources(new Set());
       setAuthError(null);
       setProjectError(null);
     } catch (error) {
@@ -452,6 +1077,17 @@ function App() {
     }
   }
 
+  function handleOpenProject(projectId: string) {
+    if (
+      hasUnsavedInputs &&
+      !window.confirm("You have unsaved inputs. Open another project and discard them?")
+    ) {
+      return;
+    }
+    if (hasUnsavedInputs) setDirtyInputSources(new Set());
+    setActiveProjectId(projectId);
+  }
+
   async function handleUpdateProject(
     projectId: string,
     changes: { name?: string; description?: string },
@@ -470,10 +1106,39 @@ function App() {
   }
 
   async function handleDeleteProject(projectId: string): Promise<boolean> {
+    if (
+      hasUnsavedInputs &&
+      !window.confirm("You have unsaved inputs. Delete the project and discard them?")
+    ) {
+      return false;
+    }
     setProjectError(null);
     try {
       await deleteProject(projectId);
       setProjects((current) => current.filter((project) => project.id !== projectId));
+      setActiveScenarioByProject((current) => {
+        const next = { ...current };
+        delete next[projectId];
+        return next;
+      });
+      setDatasetProjectId((current) =>
+        current === projectId ? null : current,
+      );
+      setMaterialProjectId((current) =>
+        current === projectId ? null : current,
+      );
+      setProcessProjectId((current) =>
+        current === projectId ? null : current,
+      );
+      setScientificProjectId((current) =>
+        current === projectId ? null : current,
+      );
+      setMaster3ProjectId((current) =>
+        current === projectId ? null : current,
+      );
+      setReportsProjectId((current) =>
+        current === projectId ? null : current,
+      );
       setActiveProjectId(null);
       return true;
     } catch (error) {
@@ -532,7 +1197,24 @@ function App() {
         <div className="sidebar__section-label">
           {collapsed ? <span className="sidebar__section-dot" /> : "WORKSPACE"}
         </div>
-        <nav className="nav-list">
+        <nav
+          className="nav-list"
+          tabIndex={0}
+          aria-label="Workspace pages; scroll to see all navigation links"
+          onKeyDown={(event) => {
+            if (event.target !== event.currentTarget) return;
+            const nav = event.currentTarget;
+            const pageStep = Math.max(80, nav.clientHeight * 0.8);
+            if (event.key === "PageDown") nav.scrollBy({ top: pageStep });
+            else if (event.key === "PageUp") nav.scrollBy({ top: -pageStep });
+            else if (event.key === "ArrowDown") nav.scrollBy({ top: 45 });
+            else if (event.key === "ArrowUp") nav.scrollBy({ top: -45 });
+            else if (event.key === "Home") nav.scrollTo({ top: 0 });
+            else if (event.key === "End") nav.scrollTo({ top: nav.scrollHeight });
+            else return;
+            event.preventDefault();
+          }}
+        >
           {navigation.map((item) => (
             <button
               className={`nav-item${activePage === item.id ? " nav-item--active" : ""}`}
@@ -633,6 +1315,8 @@ function App() {
                     ? "MATERIAL API"
                     : activePage === "process"
                       ? "PROCESS API"
+                      : activePage === "foundation"
+                        ? "SCIENTIFIC API"
                     : "PROJECT API"}
               </span>
             </div>
@@ -648,6 +1332,7 @@ function App() {
               projects={projects}
               selectedProjectId={datasetProjectId}
               onSelectProject={setDatasetProjectId}
+              onUnsavedChangesChange={reportUnsavedInputs}
               onNavigateToProjects={() => navigateTo("projects")}
             />
           ) : activePage === "materials" ? (
@@ -655,6 +1340,7 @@ function App() {
               projects={projects}
               selectedProjectId={materialProjectId}
               onSelectProject={setMaterialProjectId}
+              onUnsavedChangesChange={reportUnsavedInputs}
               onNavigateToProjects={() => navigateTo("projects")}
             />
           ) : activePage === "process" ? (
@@ -662,16 +1348,81 @@ function App() {
               projects={projects}
               selectedProjectId={processProjectId}
               onSelectProject={setProcessProjectId}
+              onUnsavedChangesChange={reportUnsavedInputs}
+              activeScenarioId={
+                processProjectId ? activeScenarioByProject[processProjectId] ?? null : null
+              }
+              onSelectActiveScenario={selectActiveScenario}
               onNavigateToProjects={() => navigateTo("projects")}
-              onNavigateToDataset={() => {
-                setDatasetProjectId(processProjectId);
-                navigateTo("dataset");
-              }}
-              onNavigateToMaterials={() => {
-                setMaterialProjectId(processProjectId);
-                navigateTo("materials");
-              }}
+              onNavigateToDataset={() => navigateTo("dataset")}
+              onNavigateToMaterials={() => navigateTo("materials")}
               isScientificReviewer={user.is_scientific_reviewer}
+            />
+          ) : activePage === "foundation" ? (
+            <ScientificFoundation
+              projects={projects}
+              selectedProjectId={scientificProjectId}
+              onSelectProject={setScientificProjectId}
+              activeScenarioId={
+                scientificProjectId
+                  ? activeScenarioByProject[scientificProjectId] ?? null
+                  : null
+              }
+              onSelectActiveScenario={selectActiveScenario}
+              onUnsavedChangesChange={reportUnsavedInputs}
+              isScientificReviewer={user.is_scientific_reviewer}
+            />
+          ) : activePage === "ai" ? (
+            <AIOptimizationWorkspace
+              projects={projects}
+              selectedProjectId={master3ProjectId}
+              onSelectProject={setMaster3ProjectId}
+              activeScenarioId={
+                master3ProjectId ? activeScenarioByProject[master3ProjectId] ?? null : null
+              }
+            />
+          ) : activePage === "impact" ? (
+            <Phase3Workspace
+              projects={projects}
+              selectedProjectId={master3ProjectId}
+              onSelectProject={setMaster3ProjectId}
+              initialPhase="carbon"
+            />
+          ) : activePage === "optimizer" ? (
+            <MasterPrompt3Studio
+              projects={projects}
+              selectedProjectId={master3ProjectId}
+              onSelectProject={setMaster3ProjectId}
+              mode="optimizer"
+            />
+          ) : activePage === "investment" ? (
+            <Phase3Workspace
+              projects={projects}
+              selectedProjectId={master3ProjectId}
+              onSelectProject={setMaster3ProjectId}
+              initialPhase="tea"
+            />
+          ) : activePage === "scenarios" ? (
+                    <ScenarioComparison
+              projects={projects}
+              selectedProjectId={master3ProjectId}
+              onSelectProject={setMaster3ProjectId}
+            />
+                  ) : activePage === "reports" ? (
+                    <ReportsCenter
+                      projects={projects}
+                      selectedProjectId={reportsProjectId}
+                      onSelectProject={setReportsProjectId}
+                    />
+          ) : activePage === "visualization" ? (
+            <ScientificWorkspace
+              projects={projects}
+              selectedProjectId={master3ProjectId}
+              onSelectProject={setMaster3ProjectId}
+              activeScenarioId={
+                master3ProjectId ? activeScenarioByProject[master3ProjectId] ?? null : null
+              }
+              onSelectActiveScenario={selectActiveScenario}
             />
           ) : activePage === "overview" ? (
             <Overview onNavigate={navigateTo} />
@@ -679,21 +1430,36 @@ function App() {
             activeProject ? (
               <ProjectWorkspace
                 project={activeProject}
-                onBack={() => setActiveProjectId(null)}
+                onBack={() => {
+                  if (
+                    hasUnsavedInputs &&
+                    !window.confirm("You have unsaved inputs. Leave this project and discard them?")
+                  ) {
+                    return;
+                  }
+                  setDirtyInputSources(new Set());
+                  setActiveProjectId(null);
+                }}
                 onUpdate={handleUpdateProject}
                 onDelete={handleDeleteProject}
+                activeScenarioId={activeScenarioByProject[activeProject.id] ?? null}
+                onSelectActiveScenario={selectActiveScenario}
+                onUnsavedChangesChange={reportUnsavedInputs}
                 onOpenDatasetExplorer={() => {
-                  setDatasetProjectId(activeProject.id);
                   navigateTo("dataset");
+                }}
+                onOpenProcessDesigner={() => {
+                  navigateTo("process");
                 }}
               />
             ) : (
               <ProjectsPage
                 projects={projects}
                 onCreate={handleCreateProject}
-                onOpen={setActiveProjectId}
+                onOpen={handleOpenProject}
                 loading={projectLoading}
                 error={projectError}
+                onUnsavedChangesChange={reportUnsavedInputs}
               />
             )
           ) : (
@@ -752,7 +1518,12 @@ function AuthScreen({
         )}
         {error && (
           <div className="project-error auth-error" role="alert">
-            <strong>API connection or account request failed.</strong> {error}
+            <strong>
+              {error.startsWith("Could not connect")
+                ? "API connection failed."
+                : "Account request failed."}
+            </strong>{" "}
+            {error}
           </div>
         )}
         {error && (
@@ -847,7 +1618,7 @@ function Overview({ onNavigate }: { onNavigate: (page: PageId) => void }) {
       description: "Environmental assessment",
       page: "impact",
       tone: "silver",
-      state: "NOT CONNECTED",
+      state: "CALCULATION API",
     },
   ];
 
@@ -972,7 +1743,7 @@ function Overview({ onNavigate }: { onNavigate: (page: PageId) => void }) {
             <ReadinessItem label="Private project file storage" detail="Available" state="ready" />
             <ReadinessItem label="Shared research data" detail="Not connected" />
             <ReadinessItem label="Validated model services" detail="Not connected" />
-            <ReadinessItem label="Engineering calculations" detail="Not connected" />
+            <ReadinessItem label="Engineering calculations" detail="API-backed" state="ready" />
           </div>
           <div className="readiness-card__note">
             <Icon name="spark" size={15} />
@@ -988,9 +1759,10 @@ function Overview({ onNavigate }: { onNavigate: (page: PageId) => void }) {
         <div>
           <strong>Evidence first. Outputs only when connected.</strong>
           <p>
-            Project-owned CSV/XLSX files can be uploaded and structurally inspected.
-            No scientific verification, calculations, model predictions, or
-            financial analyses are performed.
+            Project-owned CSV/XLSX files can be uploaded and inspected.
+            Verified/scenario calculations are shown only from persisted,
+            owner-scoped calculation runs. Blocked ML, process, and optimization
+            outputs remain unavailable.
           </p>
         </div>
         <span className="notice-banner__label">SHELL ONLY</span>
@@ -1021,11 +1793,18 @@ function ReadinessItem({
   );
 }
 
-type ProjectSection = "overview" | "datasets" | "experiments" | "analysis" | "reports";
+type ProjectSection =
+  | "overview"
+  | "datasets"
+  | "scenarios"
+  | "experiments"
+  | "analysis"
+  | "reports";
 
 const projectSections: { id: ProjectSection; label: string }[] = [
   { id: "overview", label: "Overview" },
   { id: "datasets", label: "Datasets" },
+  { id: "scenarios", label: "Scenarios" },
   { id: "experiments", label: "Experiments" },
   { id: "analysis", label: "Analysis" },
   { id: "reports", label: "Reports" },
@@ -1042,17 +1821,29 @@ function ProjectsPage({
   onOpen,
   loading,
   error,
+  onUnsavedChangesChange,
 }: {
   projects: Project[];
   onCreate: (name: string, description: string) => Promise<boolean>;
   onOpen: (projectId: string) => void;
   loading: boolean;
   error: string | null;
+  onUnsavedChangesChange: (source: string, dirty: boolean) => void;
 }) {
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
+
+  const hasDraftInputs = Boolean(name.trim() || description.trim());
+
+  useEffect(() => {
+    const source = "project-create";
+    const dirty =
+      creating && Boolean(name.trim() || description.trim());
+    onUnsavedChangesChange(source, dirty);
+    return () => onUnsavedChangesChange(source, false);
+  }, [creating, description, name, onUnsavedChangesChange]);
 
   async function submitProject(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -1087,6 +1878,11 @@ function ProjectsPage({
           className="button button--primary"
           type="button"
           onClick={() => {
+            if (creating && hasDraftInputs) {
+              if (!window.confirm("Discard the unsaved project details?")) return;
+              setName("");
+              setDescription("");
+            }
             setCreating((value) => !value);
             setFormError(null);
           }}
@@ -1212,7 +2008,11 @@ function ProjectWorkspace({
   onBack,
   onUpdate,
   onDelete,
+  activeScenarioId,
+  onSelectActiveScenario,
+  onUnsavedChangesChange,
   onOpenDatasetExplorer,
+  onOpenProcessDesigner,
 }: {
   project: Project;
   onBack: () => void;
@@ -1221,13 +2021,35 @@ function ProjectWorkspace({
     changes: { name?: string; description?: string },
   ) => Promise<boolean>;
   onDelete: (projectId: string) => Promise<boolean>;
+  activeScenarioId: string | null;
+  onSelectActiveScenario: (projectId: string, scenarioId: string | null) => void;
+  onUnsavedChangesChange: (source: string, dirty: boolean) => void;
   onOpenDatasetExplorer: () => void;
+  onOpenProcessDesigner: () => void;
 }) {
   const [section, setSection] = useState<ProjectSection>("overview");
+  const [createScenarioRequested, setCreateScenarioRequested] = useState(false);
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(project.name);
   const [description, setDescription] = useState(project.description ?? "");
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    const source = `project-edit:${project.id}`;
+    const dirty =
+      editing &&
+      (name !== project.name || description !== (project.description ?? ""));
+    onUnsavedChangesChange(source, dirty);
+    return () => onUnsavedChangesChange(source, false);
+  }, [
+    description,
+    editing,
+    name,
+    onUnsavedChangesChange,
+    project.description,
+    project.id,
+    project.name,
+  ]);
 
   return (
     <section className="project-workspace">
@@ -1238,6 +2060,16 @@ function ProjectWorkspace({
         </button>
         <div className="project-actions">
           <span className="preview-badge">ACCOUNT-OWNED PROJECT</span>
+          <button
+            className="button button--primary"
+            type="button"
+            onClick={() => {
+              setSection("scenarios");
+              setCreateScenarioRequested(true);
+            }}
+          >
+            Create Scenario
+          </button>
           <button
             className="button button--quiet"
             type="button"
@@ -1359,7 +2191,11 @@ function ProjectWorkspace({
             >
               <span className="project-area-card__label">{item.label}</span>
               <span className="project-area-card__empty">
-                {item.id === "datasets" ? "Open Dataset Explorer" : "No records"}
+                {item.id === "datasets"
+                  ? "Open Dataset Explorer"
+                  : item.id === "scenarios"
+                    ? "Manage project scenarios"
+                    : "No records"}
               </span>
               <span className="project-area-card__hint">
                 {projectSectionCopy[item.id].summary}
@@ -1368,6 +2204,16 @@ function ProjectWorkspace({
             </button>
           ))}
         </div>
+      ) : section === "scenarios" ? (
+        <ProjectScenarioManager
+          projectId={project.id}
+          activeScenarioId={activeScenarioId}
+          onSelectActiveScenario={onSelectActiveScenario}
+          startWithCreateForm={createScenarioRequested}
+          onCreateFormVisibilityChange={setCreateScenarioRequested}
+          onOpenProcessDesigner={onOpenProcessDesigner}
+          onUnsavedChangesChange={onUnsavedChangesChange}
+        />
       ) : (
         <ProjectSectionEmpty
           section={section}
@@ -1405,6 +2251,12 @@ const projectSectionCopy: Record<
     detail:
       "Project report storage and export are not available in this preview.",
     summary: "Reports are not available yet.",
+  },
+  scenarios: {
+    title: "Project scenarios",
+    detail:
+      "Create and select draft configurations for this project. A scenario does not validate its engineering basis or calculate performance.",
+    summary: "Create and manage project-owned scenario drafts.",
   },
 };
 

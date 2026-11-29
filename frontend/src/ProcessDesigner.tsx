@@ -8,6 +8,12 @@ import {
   createProcessSource,
   createReferenceCase,
   deleteProcessScenario,
+  duplicateProcessScenario,
+  runLangmuirIsotherm,
+  runFreundlichIsotherm,
+  runClausiusClapeyron,
+  runDualExponentialKinetics,
+  runErgunPressureDrop,
   getApiErrorMessage,
   listCaptureTechnologies,
   listDatasets,
@@ -20,6 +26,8 @@ import {
   listProcessingVersions,
   listReferenceCases,
   renameProcessScenario,
+  runEngineeringCalculation,
+  listEngineeringCalculations,
   uploadDataset,
   verifyReferenceParameter,
   type CaptureTechnology,
@@ -39,6 +47,8 @@ import {
   type ProcessSource,
   type ProcessedDataset,
   type Project,
+  type CalculationRun,
+  type EngineeringCalculationType,
   type VerificationStatus,
 } from "./api";
 
@@ -46,6 +56,9 @@ interface ProcessDesignerProps {
   projects: Project[];
   selectedProjectId: string | null;
   onSelectProject: (projectId: string | null) => void;
+  onUnsavedChangesChange: (source: string, dirty: boolean) => void;
+  activeScenarioId: string | null;
+  onSelectActiveScenario: (projectId: string, scenarioId: string | null) => void;
   onNavigateToProjects: () => void;
   onNavigateToDataset: () => void;
   onNavigateToMaterials: () => void;
@@ -182,6 +195,9 @@ export default function ProcessDesigner({
   projects,
   selectedProjectId,
   onSelectProject,
+  onUnsavedChangesChange,
+  activeScenarioId,
+  onSelectActiveScenario,
   onNavigateToProjects,
   onNavigateToDataset,
   onNavigateToMaterials,
@@ -197,8 +213,12 @@ export default function ProcessDesigner({
   const [datasets, setDatasets] = useState<Dataset[]>([]);
   const [processedVersions, setProcessedVersions] = useState<ProcessedDataset[]>([]);
   const [scenarios, setScenarios] = useState<ProcessScenario[]>([]);
+  const [calculationRuns, setCalculationRuns] = useState<CalculationRun[]>([]);
+  const [runningCalculation, setRunningCalculation] = useState<string | null>(null);
+  const [adsorptionModelJson, setAdsorptionModelJson] = useState("{}");
+  const [adsorptionModelResult, setAdsorptionModelResult] = useState<Record<string, unknown> | null>(null);
   const [selectedProject, setSelectedProject] = useState("");
-  const [industryCode, setIndustryCode] = useState<IndustryCode>("steel");
+  const [industryCode, setIndustryCode] = useState<IndustryCode | "">("");
   const [sourceId, setSourceId] = useState("");
   const [gasStreamId, setGasStreamId] = useState("");
   const [referenceCaseId, setReferenceCaseId] = useState("");
@@ -241,6 +261,7 @@ export default function ProcessDesigner({
   const [adsorberType, setAdsorberType] = useState("");
   const [cycleMetadata, setCycleMetadata] = useState("{}");
   const [operatingConditions, setOperatingConditions] = useState("{}");
+  const [engineeringAnalysisJson, setEngineeringAnalysisJson] = useState("{}");
   const [scenarioName, setScenarioName] = useState("");
   const [scenarioNotes, setScenarioNotes] = useState("");
   const [compareIds, setCompareIds] = useState<string[]>([]);
@@ -250,6 +271,102 @@ export default function ProcessDesigner({
   const [savingAction, setSavingAction] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+
+  const hasUnsavedInputs = useMemo(() => {
+    const textDrafts = [
+      sourceName,
+      sourceCategory,
+      sourceLocation,
+      sourceOperator,
+      streamName,
+      importStreamName,
+      referenceName,
+      referenceDoi,
+      referenceUrl,
+      referenceCitation,
+      parameterName,
+      parameterValue,
+      parameterUnit,
+      parameterUnitSource,
+      parameterDefinition,
+      parameterBasis,
+      parameterPage,
+      parameterTable,
+      parameterFigure,
+      technologyName,
+      configurationName,
+      adsorberType,
+      scenarioName,
+      scenarioNotes,
+    ];
+    const componentInputs = Object.values(componentDraft).some((draft) =>
+      [draft.value, draft.unit, draft.unitSource].some((value) => value.trim()),
+    );
+    const conditionInputs = Object.values(conditionDraft).some((draft) =>
+      [draft.value, draft.unit, draft.unitSource].some((value) => value.trim()),
+    );
+    const importMappings = Object.values(columnSelections).some(Boolean) ||
+      Object.values(columnUnits).some(Boolean) ||
+      Object.values(columnUnitSources).some(Boolean);
+    const uncommittedRename = Object.entries(renameValues).some(
+      ([scenarioId, value]) =>
+        scenarios.find((scenario) => scenario.id === scenarioId)?.name !== value.trim(),
+    );
+    return (
+      textDrafts.some((value) => value.trim()) ||
+      componentInputs ||
+      conditionInputs ||
+      importMappings ||
+      uncommittedRename ||
+      Object.values(reviewNotes).some((value) => value.trim()) ||
+      (parameterConditions.trim() !== "{}" && parameterConditions.trim() !== "") ||
+      (cycleMetadata.trim() !== "{}" && cycleMetadata.trim() !== "") ||
+      (operatingConditions.trim() !== "{}" && operatingConditions.trim() !== "")
+      || (engineeringAnalysisJson.trim() !== "{}" && engineeringAnalysisJson.trim() !== "")
+    );
+  }, [
+    adsorberType,
+    columnSelections,
+    columnUnitSources,
+    columnUnits,
+    componentDraft,
+    conditionDraft,
+    cycleMetadata,
+    engineeringAnalysisJson,
+    importStreamName,
+    operatingConditions,
+    parameterBasis,
+    parameterConditions,
+    parameterDefinition,
+    parameterFigure,
+    parameterName,
+    parameterPage,
+    parameterTable,
+    parameterUnit,
+    parameterUnitSource,
+    parameterValue,
+    referenceCitation,
+    referenceDoi,
+    referenceName,
+    referenceUrl,
+    renameValues,
+    reviewNotes,
+    scenarioName,
+    scenarioNotes,
+    scenarios,
+    sourceCategory,
+    sourceLocation,
+    sourceName,
+    sourceOperator,
+    streamName,
+    technologyName,
+    configurationName,
+  ]);
+
+  useEffect(() => {
+    onUnsavedChangesChange("process-designer", hasUnsavedInputs);
+    return () => onUnsavedChangesChange("process-designer", false);
+  }, [hasUnsavedInputs, onUnsavedChangesChange]);
 
   useEffect(() => {
     if (projects.length === 0) {
@@ -320,9 +437,7 @@ export default function ProcessDesigner({
           setDatasets(datasetRows);
           setScenarios(scenarioRows);
           setTechnologyCode((current) =>
-            technologyRows.some((item) => item.code === current)
-              ? current
-              : technologyRows[0]?.code ?? "",
+            technologyRows.some((item) => item.code === current) ? current : "",
           );
         },
       )
@@ -418,7 +533,7 @@ export default function ProcessDesigner({
 
   async function submitSource(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!selectedProject) return;
+    if (!selectedProject || !industryCode) return;
     await runAction("source", async () => {
       const source = await createProcessSource(selectedProject, {
         industry_code: industryCode,
@@ -442,7 +557,7 @@ export default function ProcessDesigner({
 
   async function submitGasStream(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!selectedProject) return;
+    if (!selectedProject || !industryCode) return;
     const components: GasComponent[] = [];
     for (const [code] of COMPONENTS) {
       const draft = componentDraft[code];
@@ -510,7 +625,7 @@ export default function ProcessDesigner({
 
   async function importGasStream(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!selectedProject || !selectedVersion) return;
+    if (!selectedProject || !selectedVersion || !industryCode) return;
     const componentColumns: Record<string, number> = {};
     const conditionColumns: Record<string, number> = {};
     const componentUnits: Record<string, string> = {};
@@ -577,7 +692,7 @@ export default function ProcessDesigner({
 
   async function submitReferenceCase(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!selectedProject) return;
+    if (!selectedProject || !industryCode) return;
     let conditions: Record<string, unknown>;
     try {
       const parsed: unknown = JSON.parse(parameterConditions);
@@ -699,7 +814,7 @@ export default function ProcessDesigner({
 
   async function submitScenario(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!selectedProject || !technologyCode) return;
+    if (!selectedProject || !industryCode || !technologyCode) return;
     await runAction("scenario", async () => {
       const scenario = await createProcessScenario(selectedProject, {
         name: scenarioName,
@@ -715,6 +830,7 @@ export default function ProcessDesigner({
       });
       setScenarioName("");
       setScenarioNotes("");
+      onSelectActiveScenario(selectedProject, scenario.id);
       setNotice(
         scenario.validation_report.missing_inputs.length
           ? `Scenario saved as a draft with ${scenario.validation_report.missing_inputs.length} missing input(s).`
@@ -769,21 +885,107 @@ export default function ProcessDesigner({
     }
   }
 
+  async function duplicateScenario(scenario: ProcessScenario) {
+    if (!selectedProject) return;
+    try {
+      setSavingAction(`duplicate-${scenario.id}`);
+      setError(null);
+      const copied = await duplicateProcessScenario(selectedProject, scenario.id);
+      setScenarios((current) => [copied, ...current]);
+      setNotice("Scenario duplicated.");
+    } catch (duplicateError) {
+      setError(getApiErrorMessage(duplicateError));
+    } finally {
+      setSavingAction(null);
+    }
+  }
+
   async function removeScenario(scenario: ProcessScenario) {
-    if (!selectedProject || !window.confirm(`Delete "${scenario.name}"?`)) return;
+    if (
+      !selectedProject ||
+      !window.confirm(
+        `Delete "${scenario.name}"? Scenarios with saved calculation runs cannot be deleted.`,
+      )
+    ) return;
     try {
       setSavingAction(`delete-${scenario.id}`);
       setError(null);
+      const runs = await listEngineeringCalculations(selectedProject, scenario.id);
+      if (runs.length > 0) {
+        throw new Error(
+          "This scenario has saved calculation runs and cannot be deleted.",
+        );
+      }
       await deleteProcessScenario(selectedProject, scenario.id);
       setScenarios((current) =>
         current.filter((item) => item.id !== scenario.id),
       );
       setCompareIds((current) => current.filter((id) => id !== scenario.id));
+      if (activeScenarioId === scenario.id) {
+        onSelectActiveScenario(selectedProject, null);
+      }
       setNotice("Scenario deleted.");
     } catch (deleteError) {
       setError(getApiErrorMessage(deleteError));
     } finally {
       setSavingAction(null);
+    }
+  }
+
+  async function runCalculation(
+    scenario: ProcessScenario,
+    calculationType: EngineeringCalculationType,
+  ) {
+    if (!selectedProject) return;
+    setRunningCalculation(`${scenario.id}:${calculationType}`);
+    setError(null);
+    try {
+      let analysisInputs: Record<string, unknown>;
+      try {
+        analysisInputs = JSON.parse(engineeringAnalysisJson);
+        if (analysisInputs === null || Array.isArray(analysisInputs) || typeof analysisInputs !== "object") {
+          throw new Error("Engineering analysis inputs must be a JSON object.");
+        }
+      } catch (parseError) {
+        throw parseError instanceof Error ? parseError : new Error("Invalid engineering analysis JSON.");
+      }
+      await runEngineeringCalculation(selectedProject, scenario.id, calculationType, analysisInputs);
+      const runs = await listEngineeringCalculations(selectedProject, scenario.id);
+      setCalculationRuns((current) => [
+        ...runs,
+        ...current.filter((item) => item.scenario_id !== scenario.id),
+      ]);
+      setNotice(
+        calculationType === "mass_balance"
+          ? "Mass-balance calculation run recorded."
+          : "Engineering calculation run recorded; review its readiness and limitations.",
+      );
+    } catch (calculationError) {
+      setError(getApiErrorMessage(calculationError));
+    } finally {
+      setRunningCalculation(null);
+    }
+  }
+
+  async function runAdsorptionModel(
+    model: "langmuir" | "freundlich" | "clausius" | "dual" | "ergun",
+  ) {
+    try {
+      const payload = JSON.parse(adsorptionModelJson);
+      if (payload === null || Array.isArray(payload) || typeof payload !== "object") {
+        throw new Error("Adsorption model inputs must be a JSON object.");
+      }
+      setError(null);
+      const response =
+        model === "langmuir" ? await runLangmuirIsotherm(payload) :
+        model === "freundlich" ? await runFreundlichIsotherm(payload) :
+        model === "clausius" ? await runClausiusClapeyron(payload) :
+        model === "dual" ? await runDualExponentialKinetics(payload) :
+        await runErgunPressureDrop(payload);
+      setAdsorptionModelResult(response);
+      setNotice("Source-declared adsorption or pressure model evaluated.");
+    } catch (modelError) {
+      setError(getApiErrorMessage(modelError));
     }
   }
 
@@ -822,6 +1024,32 @@ export default function ProcessDesigner({
             calculate capture performance.
           </p>
         </div>
+        <label className="process-field engineering-analysis-input">
+          <span>Source-declared adsorption science inputs (JSON)</span>
+          <textarea
+            value={adsorptionModelJson}
+            onChange={(event) => setAdsorptionModelJson(event.target.value)}
+            aria-label="Adsorption science inputs"
+          />
+        </label>
+        <div className="engineering-actions" aria-label="Adsorption science calculations">
+          <button className="button button--secondary" type="button" onClick={() => void runAdsorptionModel("langmuir")}>Langmuir isotherm</button>
+          <button className="button button--secondary" type="button" onClick={() => void runAdsorptionModel("freundlich")}>Freundlich isotherm</button>
+          <button className="button button--secondary" type="button" onClick={() => void runAdsorptionModel("clausius")}>Clausius-Clapeyron</button>
+          <button className="button button--secondary" type="button" onClick={() => void runAdsorptionModel("dual")}>Dual-exponential kinetics</button>
+          <button className="button button--secondary" type="button" onClick={() => void runAdsorptionModel("ergun")}>Ergun pressure drop</button>
+        </div>
+        {adsorptionModelResult && (
+          <div className="engineering-run">
+            <div className="engineering-run__heading">
+              <strong>Adsorption science result</strong>
+              <span className={`process-status ${adsorptionModelResult.status === "ready" ? "process-status--ready" : "process-status--blocked"}`}>
+                {adsorptionModelResult.status === "ready" ? "READY" : "BLOCKED"}
+              </span>
+            </div>
+            <pre>{JSON.stringify(adsorptionModelResult, null, 2)}</pre>
+          </div>
+        )}
         <div className="process-hero__badge">
           <span aria-hidden="true" />
           INPUTS ONLY
@@ -836,7 +1064,26 @@ export default function ProcessDesigner({
             value={selectedProject}
             onChange={(event) => {
               const nextProject = event.target.value;
+              if (
+                nextProject !== selectedProject &&
+                hasUnsavedInputs &&
+                !window.confirm("You have unsaved process inputs. Switch projects and discard them?")
+              ) {
+                return;
+              }
+              if (nextProject !== selectedProject) {
+                onUnsavedChangesChange("process-designer", false);
+              }
               setSelectedProject(nextProject);
+              setIndustryCode("");
+              setTechnologyCode("");
+              setSourceId("");
+              setGasStreamId("");
+              setReferenceCaseId("");
+              setConfigurationId("");
+              setMaterialId("");
+              setDatasetId("");
+              setProcessedDatasetId("");
               onSelectProject(nextProject || null);
             }}
           >
@@ -851,9 +1098,14 @@ export default function ProcessDesigner({
           <span>Industry</span>
           <select
             aria-label="Industry"
+            required
             value={industryCode}
-            onChange={(event) => setIndustryCode(event.target.value as IndustryCode)}
+            onChange={(event) => {
+              const selected = industries.find((industry) => industry.code === event.target.value);
+              setIndustryCode(selected?.code ?? "");
+            }}
           >
+            <option value="">Select an industry</option>
             {industries.map((industry) => (
               <option key={industry.code} value={industry.code}>
                 {industry.name}
@@ -898,7 +1150,7 @@ export default function ProcessDesigner({
               <span>Operator (optional)</span>
               <input maxLength={240} value={sourceOperator} onChange={(event) => setSourceOperator(event.target.value)} />
             </label>
-            <button className="button button--primary" disabled={!selectedProject || savingAction === "source"} type="submit">
+            <button className="button button--primary" disabled={!selectedProject || !industryCode || savingAction === "source"} type="submit">
               {savingAction === "source" ? "Saving…" : "Save source"}
             </button>
           </form>
@@ -968,7 +1220,7 @@ export default function ProcessDesigner({
                 </label>
               </div>
             ))}
-            <button className="button button--primary" disabled={!selectedProject || savingAction === "gas-stream"} type="submit">
+            <button className="button button--primary" disabled={!selectedProject || !industryCode || savingAction === "gas-stream"} type="submit">
               {savingAction === "gas-stream" ? "Saving…" : "Save manual gas stream"}
             </button>
           </form>
@@ -1075,7 +1327,7 @@ export default function ProcessDesigner({
                         <option value="dry">Dry basis</option>
                       </select>
                     </label>
-                    <button className="button button--primary" disabled={!selectedVersion || savingAction === "dataset-gas-stream"} type="submit">
+                    <button className="button button--primary" disabled={!selectedVersion || !industryCode || savingAction === "dataset-gas-stream"} type="submit">
                       {savingAction === "dataset-gas-stream" ? "Importing…" : "Create gas stream from row"}
                     </button>
                   </form>
@@ -1172,7 +1424,7 @@ export default function ProcessDesigner({
               <span>Experimental conditions (JSON, optional)</span>
               <textarea rows={2} value={parameterConditions} onChange={(event) => setParameterConditions(event.target.value)} />
             </label>
-            <button className="button button--primary" disabled={!selectedProject || savingAction === "reference-case"} type="submit">
+            <button className="button button--primary" disabled={!selectedProject || !industryCode || savingAction === "reference-case"} type="submit">
               {savingAction === "reference-case" ? "Saving…" : "Save unverified reference case"}
             </button>
           </form>
@@ -1364,7 +1616,7 @@ export default function ProcessDesigner({
               <span>Scenario notes (optional)</span>
               <textarea rows={2} value={scenarioNotes} onChange={(event) => setScenarioNotes(event.target.value)} />
             </label>
-            <button className="button button--primary" disabled={!selectedProject || !technologyCode || savingAction === "scenario"} type="submit">
+            <button className="button button--primary" disabled={!selectedProject || !industryCode || !technologyCode || savingAction === "scenario"} type="submit">
               {savingAction === "scenario" ? "Saving…" : "Save scenario draft"}
             </button>
           </form>
@@ -1411,14 +1663,68 @@ export default function ProcessDesigner({
                       </ul>
                     </div>
                     <div className="process-scenario__actions">
+                      <button
+                        className="button button--secondary"
+                        type="button"
+                        disabled={activeScenarioId === scenario.id}
+                        aria-pressed={activeScenarioId === scenario.id}
+                        onClick={() => onSelectActiveScenario(selectedProject, scenario.id)}
+                      >
+                        {activeScenarioId === scenario.id ? "Active" : "Set active"}
+                      </button>
                       <input
                         aria-label={`Rename ${scenario.name}`}
                         value={renameValues[scenario.id] ?? scenario.name}
                         onChange={(event) => setRenameValues((current) => ({ ...current, [scenario.id]: event.target.value }))}
                       />
                       <button className="button button--secondary" type="button" disabled={savingAction === `rename-${scenario.id}`} onClick={() => void submitRename(scenario)}>Rename</button>
+                      <button className="button button--secondary" type="button" disabled={savingAction === `duplicate-${scenario.id}`} onClick={() => void duplicateScenario(scenario)}>Duplicate</button>
                       <button className="process-delete" type="button" disabled={savingAction === `delete-${scenario.id}`} onClick={() => void removeScenario(scenario)}>Delete</button>
+                      <label className="process-field engineering-analysis-input">
+                        <span>Traceable engineering analysis inputs (JSON)</span>
+                        <textarea
+                          value={engineeringAnalysisJson}
+                          onChange={(event) => setEngineeringAnalysisJson(event.target.value)}
+                          aria-label={`Engineering analysis inputs for ${scenario.name}`}
+                        />
+                      </label>
+                      <div className="engineering-actions" aria-label={`Engineering calculations for ${scenario.name}`}>
+                        {(["process_chain", "process_basis", "process_run", "mass_balance", "co2_capture", "adsorption_cycle", "regeneration_cycle", "adsorbent_degradation", "energy_balance", "equipment_sizing"] as EngineeringCalculationType[]).map((calculationType) => (
+                          <button
+                            className="button button--secondary"
+                            type="button"
+                            key={calculationType}
+                            disabled={runningCalculation === `${scenario.id}:${calculationType}`}
+                            onClick={() => void runCalculation(scenario, calculationType)}
+                          >
+                            {runningCalculation === `${scenario.id}:${calculationType}` ? "Running…" : calculationType.replace(/_/g, " ")}
+                          </button>
+                        ))}
+                      </div>
                     </div>
+                    {calculationRuns.filter((run) => run.scenario_id === scenario.id).slice(0, 3).map((run) => (
+                      <div className="engineering-run" key={run.id}>
+                        <div className="engineering-run__heading">
+                          <strong>{run.calculation_type.replace(/_/g, " ")}</strong>
+                          <span className={`process-status ${run.status === "ready" ? "process-status--ready" : "process-status--blocked"}`}>
+                            {run.status === "ready" ? "READY" : "BLOCKED"}
+                          </span>
+                        </div>
+                        <p><strong>Method:</strong> {String(run.method.equation ?? "No equation recorded")}</p>
+                        {run.missing_inputs.length > 0 && (
+                          <p><strong>Missing inputs:</strong> {run.missing_inputs.join(", ")}</p>
+                        )}
+                        {run.warnings.length > 0 && (
+                          <p><strong>Warnings:</strong> {run.warnings.join(" ")}</p>
+                        )}
+                        {Object.keys(run.results).length > 0 && (
+                          <pre>{JSON.stringify(run.results, null, 2)}</pre>
+                        )}
+                        <p className="engineering-run__trace">
+                          Version {run.calculation_version} · SHA-256 {run.input_hash.slice(0, 16)}…
+                        </p>
+                      </div>
+                    ))}
                   </article>
                 ))}
               </div>

@@ -1,5 +1,6 @@
 from datetime import datetime, timezone
 import re
+import json
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -11,6 +12,7 @@ from backend.app.api.auth import require_csrf
 from backend.app.api.deps import get_current_user
 from backend.app.db.session import get_session
 from backend.app.models.dataset import Dataset
+from backend.app.models.engineering import CalculationRun
 from backend.app.models.pipeline import MaterialRecord, ProcessedDataset
 from backend.app.models.process_design import (
     CaptureTechnologyRegistry,
@@ -24,6 +26,8 @@ from backend.app.models.process_design import (
 from backend.app.models.project import Project
 from backend.app.models.user import User
 from backend.app.schemas.process_design import (
+    AcquisitionTemplateImport,
+    AcquisitionTemplateImportRead,
     CaptureTechnologyCreate,
     CaptureTechnologyRead,
     GasComponentInput,
@@ -49,6 +53,11 @@ from backend.app.services.process_design import (
     literature_case_validation_warnings,
     scenario_completeness_report,
 )
+from backend.app.services.acquisition import (
+    literature_groups,
+    literature_parameter_from_row,
+    parse_acquisition_csv,
+)
 from backend.app.services.scientific_pipeline import (
     DatasetStorageError,
     ScientificPipelineError,
@@ -63,6 +72,24 @@ def _not_found(resource: str) -> HTTPException:
         status_code=status.HTTP_404_NOT_FOUND,
         detail=f"{resource} not found.",
     )
+
+
+def _acquisition_json(value: str | None) -> dict[str, Any]:
+    if not value:
+        return {}
+    try:
+        parsed = json.loads(value)
+    except json.JSONDecodeError as error:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Acquisition JSON metadata is invalid.",
+        ) from error
+    if not isinstance(parsed, dict):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Acquisition JSON metadata must be an object.",
+        )
+    return parsed
 
 
 def _owned_project(session: Session, project_id: UUID, owner_id: UUID) -> Project:
@@ -356,6 +383,165 @@ def list_industries(
     )
 
 
+@router.post(
+    "/projects/{project_id}/acquisition/import",
+    response_model=AcquisitionTemplateImportRead,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_csrf)],
+)
+def import_acquisition_template(
+    project_id: UUID,
+    payload: AcquisitionTemplateImport,
+    session: Session = Depends(get_session),
+    user: User = Depends(get_current_user),
+) -> AcquisitionTemplateImportRead:
+    _owned_project(session, project_id, user.id)
+    try:
+        _header, rows = parse_acquisition_csv(payload.template_name, payload.csv_text)
+    except ValueError as error:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(error)) from error
+
+    imported_ids: list[UUID] = []
+    if payload.template_name == "economic_inputs.csv":
+        return AcquisitionTemplateImportRead(
+            template_name=payload.template_name,
+            validated_row_count=len(rows),
+            imported_record_count=0,
+            imported_record_ids=[],
+            unimported_reason="Economic values lack an existing database model and are not imported without complete monetary provenance.",
+        )
+
+    if payload.template_name == "industrial_source_metadata.csv":
+        for row in rows:
+            industry_code = str(row.get("industry_code") or "").strip()
+            if industry_code:
+                _require_industry(session, industry_code)
+            source = ProcessSource(
+                project_id=project_id,
+                owner_id=user.id,
+                industry_code=industry_code,
+                name=row["source_name"],
+                source_category=row["source_category"],
+                location=row.get("location") or None,
+                operator=row.get("operator") or None,
+                metadata_values=_acquisition_json(row.get("metadata_json")),
+                data_classification="literature_data",
+                verification_status="unverified",
+                source_reference=row.get("source_reference") or None,
+            )
+            session.add(source)
+            session.flush()
+            imported_ids.append(str(source.id))
+
+    elif payload.template_name == "capture_technologies.csv":
+        for row in rows:
+            name = str(row["technology_name"]).strip()
+            slug = re.sub(r"[^a-z0-9]+", "-", name.casefold()).strip("-")[:48]
+            technology = CaptureTechnologyRegistry(
+                code=f"custom-{slug or 'technology'}-{uuid4().hex[:12]}",
+                name=name,
+                description=row.get("description") or None,
+                is_builtin=False,
+                project_id=project_id,
+                owner_id=user.id,
+            )
+            session.add(technology)
+            session.flush()
+            imported_ids.append(technology.code)
+
+    elif payload.template_name == "process_configurations.csv":
+        for row in rows:
+            technology_name = str(row["technology_name"]).strip()
+            technology = session.scalar(
+                select(CaptureTechnologyRegistry).where(
+                    CaptureTechnologyRegistry.name == technology_name
+                )
+            )
+            if technology is None:
+                slug = re.sub(r"[^a-z0-9]+", "-", technology_name.casefold()).strip("-")[:48]
+                technology = CaptureTechnologyRegistry(
+                    code=f"custom-{slug or 'technology'}-{uuid4().hex[:12]}",
+                    name=technology_name,
+                    description="Imported acquisition-template technology label.",
+                    is_builtin=False,
+                    project_id=project_id,
+                    owner_id=user.id,
+                )
+                session.add(technology)
+                session.flush()
+            configuration = ProcessConfiguration(
+                project_id=project_id,
+                owner_id=user.id,
+                technology_code=technology.code,
+                name=row["configuration_name"],
+                adsorber_type=row.get("adsorber_type") or None,
+                cycle_metadata=_acquisition_json(row.get("adsorption_cycle_metadata_json")),
+                operating_conditions={
+                    **_acquisition_json(row.get("process_configuration_metadata_json")),
+                    "desorption_cycle": _acquisition_json(row.get("desorption_cycle_metadata_json")),
+                },
+                data_classification="literature_data",
+            )
+            session.add(configuration)
+            session.flush()
+            imported_ids.append(str(configuration.id))
+
+    else:
+        for group_name, group_rows in literature_groups(payload.template_name, rows).items():
+            parameters = [
+                literature_parameter_from_row(payload.template_name, row)
+                for row in group_rows
+            ]
+            first = group_rows[0]
+            source_reference = (
+                first.get("source_reference")
+                or first.get("source_url")
+                or None
+            )
+            source_doi = first.get("source_doi")
+            if not source_doi and source_reference:
+                if "doi.org/" in source_reference:
+                    source_doi = "https://doi.org/" + source_reference.split("doi.org/", 1)[1]
+            case = LiteratureReferenceCase(
+                project_id=project_id,
+                owner_id=user.id,
+                industry_code="other_custom",
+                source_id=None,
+                name=f"{payload.template_name}: {group_name}"[:160],
+                doi=source_doi,
+                source_url=(
+                    first.get("source_url")
+                    or (source_reference if source_reference and "://" in source_reference else None)
+                ),
+                full_citation=first.get("full_citation"),
+                parameters=parameters,
+                experimental_conditions={
+                    "template_name": payload.template_name,
+                    "acquisition_verification_status": first.get("verification_status"),
+                    "source_inspection": "Template row retains original-source location metadata; database status remains unverified until reviewer workflow.",
+                },
+                data_classification="literature_data",
+                verification_status="unverified",
+                applicability=first.get("applicability"),
+                uncertainty=first.get("uncertainty"),
+                limitations=[
+                    value
+                    for value in [first.get("limitations")]
+                    if value
+                ],
+            )
+            session.add(case)
+            session.flush()
+            imported_ids.append(str(case.id))
+
+    session.commit()
+    return AcquisitionTemplateImportRead(
+        template_name=payload.template_name,
+        validated_row_count=len(rows),
+        imported_record_count=len(imported_ids),
+        imported_record_ids=imported_ids,
+        unimported_reason=None,
+    )
 @router.get(
     "/projects/{project_id}/technologies",
     response_model=list[CaptureTechnologyRead],
@@ -1139,9 +1325,68 @@ def rename_scenario(
     if scenario is None:
         raise _not_found("Scenario")
     scenario.name = payload.name
+    if "notes" in payload.model_fields_set:
+        snapshot = dict(scenario.input_snapshot)
+        snapshot["notes"] = payload.notes
+        scenario.input_snapshot = snapshot
+    if "operating_overrides" in payload.model_fields_set and payload.operating_overrides is not None:
+        snapshot = dict(scenario.input_snapshot)
+        snapshot["operating_overrides"] = {
+            key: value.model_dump(mode="json")
+            for key, value in payload.operating_overrides.items()
+        }
+        scenario.input_snapshot = snapshot
     session.commit()
     session.refresh(scenario)
     return _scenario_read(scenario)
+
+
+@router.post(
+    "/projects/{project_id}/scenarios/{scenario_id}/duplicate",
+    response_model=ProcessScenarioRead,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_csrf)],
+)
+def duplicate_scenario(
+    project_id: UUID,
+    scenario_id: UUID,
+    session: Session = Depends(get_session),
+    user: User = Depends(get_current_user),
+) -> ProcessScenarioRead:
+    _owned_project(session, project_id, user.id)
+    source = session.scalar(
+        select(ProcessScenario).where(
+            ProcessScenario.id == scenario_id,
+            ProcessScenario.project_id == project_id,
+            ProcessScenario.owner_id == user.id,
+        )
+    )
+    if source is None:
+        raise _not_found("Scenario")
+    snapshot = dict(source.input_snapshot)
+    snapshot = {
+        key: (dict(value) if isinstance(value, dict) else value)
+        for key, value in snapshot.items()
+    }
+    duplicate = ProcessScenario(
+        project_id=project_id,
+        owner_id=user.id,
+        industry_code=source.industry_code,
+        source_id=source.source_id,
+        gas_stream_id=source.gas_stream_id,
+        literature_case_id=source.literature_case_id,
+        technology_code=source.technology_code,
+        configuration_id=source.configuration_id,
+        material_id=source.material_id,
+        name=f"{source.name} - Copy"[:160],
+        status="draft",
+        input_snapshot=snapshot,
+        validation_report=dict(source.validation_report),
+    )
+    session.add(duplicate)
+    session.commit()
+    session.refresh(duplicate)
+    return _scenario_read(duplicate)
 
 
 @router.delete(
@@ -1165,6 +1410,20 @@ def delete_scenario(
     )
     if scenario is None:
         raise _not_found("Scenario")
+    existing_run = session.scalar(
+        select(CalculationRun.id)
+        .where(
+            CalculationRun.project_id == project_id,
+            CalculationRun.owner_id == user.id,
+            CalculationRun.scenario_id == scenario_id,
+        )
+        .limit(1)
+    )
+    if existing_run is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This scenario has saved calculation runs and cannot be deleted.",
+        )
     session.delete(scenario)
     session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)

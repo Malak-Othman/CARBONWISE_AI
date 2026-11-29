@@ -19,6 +19,7 @@ interface ScientificDataPipelineProps {
   projectId: string;
   dataset: Dataset;
   preview: DatasetPreview;
+  onUnsavedChangesChange: (source: string, dirty: boolean) => void;
 }
 
 interface MappingDraft {
@@ -89,6 +90,7 @@ export default function ScientificDataPipeline({
   projectId,
   dataset,
   preview,
+  onUnsavedChangesChange,
 }: ScientificDataPipelineProps) {
   const [mappings, setMappings] = useState<MappingDraft[]>([]);
   const [lineage, setLineage] = useState<DatasetLineage | null>(null);
@@ -98,6 +100,26 @@ export default function ScientificDataPipeline({
   const [reportLoading, setReportLoading] = useState(false);
   const [processing, setProcessing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const hasUnsavedInputs =
+    processing ||
+    mappings.some((mapping) =>
+      [
+        mapping.sourceColumnIndex,
+        mapping.meaningLabel,
+        mapping.role,
+        mapping.expectedType,
+        mapping.classification,
+        mapping.unit,
+        mapping.unitSource,
+        mapping.sourceReference,
+      ].some((value) => Boolean(value.trim())),
+    );
+
+  useEffect(() => {
+    onUnsavedChangesChange(`dataset-mapping:${dataset.id}`, hasUnsavedInputs);
+    return () => onUnsavedChangesChange(`dataset-mapping:${dataset.id}`, false);
+  }, [dataset.id, hasUnsavedInputs, onUnsavedChangesChange]);
 
   useEffect(() => {
     let active = true;
@@ -167,6 +189,7 @@ export default function ScientificDataPipeline({
       const nextLineage = await getDatasetLineage(dataset.id);
       setLineage(nextLineage);
       setSelectedVersionId(processed.id);
+      setMappings([]);
     } catch (requestError) {
       setError(getApiErrorMessage(requestError));
     } finally {

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ChangeEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type ChangeEvent } from "react";
 
 import {
   deleteDataset,
@@ -18,6 +18,7 @@ interface DatasetExplorerProps {
   projects: Project[];
   selectedProjectId: string | null;
   onSelectProject: (projectId: string | null) => void;
+  onUnsavedChangesChange: (source: string, dirty: boolean) => void;
   onNavigateToProjects: () => void;
 }
 
@@ -30,11 +31,13 @@ export default function DatasetExplorer({
   projects,
   selectedProjectId,
   onSelectProject,
+  onUnsavedChangesChange,
   onNavigateToProjects,
 }: DatasetExplorerProps) {
   const [datasets, setDatasets] = useState<Dataset[]>([]);
   const [loading, setLoading] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [pipelineDirty, setPipelineDirty] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -160,11 +163,33 @@ export default function DatasetExplorer({
   }
 
   function changeProject(projectId: string) {
-    onSelectProject(projectId || null);
+    const nextProjectId = projectId || null;
+    if (
+      nextProjectId !== selectedProjectId &&
+      pipelineDirty &&
+      !window.confirm("You have unsaved dataset inputs. Switch projects and discard them?")
+    ) {
+      return;
+    }
+    if (nextProjectId !== selectedProjectId) {
+      if (previewDatasetId) {
+        onUnsavedChangesChange(`dataset-mapping:${previewDatasetId}`, false);
+      }
+      setPipelineDirty(false);
+    }
+    onSelectProject(nextProjectId);
     setPreviewDatasetId(null);
     setPreview(null);
     setPreviewError(null);
   }
+
+  const reportPipelineUnsavedChanges = useCallback(
+    (source: string, dirty: boolean) => {
+      if (source.startsWith("dataset-mapping:")) setPipelineDirty(dirty);
+      onUnsavedChangesChange(source, dirty);
+    },
+    [onUnsavedChangesChange],
+  );
 
   const selectedProject = projects.find((project) => project.id === selectedProjectId);
   const selectedDataset = datasets.find((dataset) => dataset.id === previewDatasetId) ?? null;
@@ -380,6 +405,7 @@ export default function DatasetExplorer({
               projectId={selectedProjectId}
               dataset={selectedDataset}
               preview={preview}
+              onUnsavedChangesChange={reportPipelineUnsavedChanges}
             />
           )}
         </>

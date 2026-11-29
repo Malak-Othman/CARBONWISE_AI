@@ -1,0 +1,79 @@
+{
+  "approval_status": "exploratory_not_approved",
+  "best_artifact": "artifacts/phase5/phase5_exploratory_best.joblib",
+  "categorical_features": [
+    "support",
+    "amine1"
+  ],
+  "cohort_reconciliation": {
+    "cleaned_normalized_doi_groups": 52,
+    "cleaned_rows": 1336,
+    "excluded_from_modeling_dois": [
+      "10.1016/j.seppur.2023.124580",
+      "10.1246/bcsj.20160286"
+    ],
+    "modeling_doi_groups": 50,
+    "modeling_rows": 1241,
+    "raw_normalized_doi_groups": 52,
+    "raw_rows": 1336
+  },
+  "dataset_sha256": "373f16f76fadd1e83fcabdda673d9cc5ea751147047af3e3ec60b9ee100fe50b",
+  "dataset_version": "modeling_dataset.csv",
+  "doi_group_count": 50,
+  "excluded_features": [
+    "doi",
+    "publication_group_for_split",
+    "source_excel_row",
+    "repeat_group_id",
+    "repeat_class",
+    "eligibility_status",
+    "amine_eff",
+    "t_half",
+    "t_90",
+    "des_temp",
+    "wt_loss",
+    "cap_loss",
+    "cycle_n",
+    "heat_ads"
+  ],
+  "excluded_observation_count": 3,
+  "features": [
+    "organic_pct",
+    "bet",
+    "pore_vol",
+    "pore_diam",
+    "temp_c",
+    "co2_vol",
+    "rh",
+    "support",
+    "amine1"
+  ],
+  "included_observation_count": 1238,
+  "numeric_features": [
+    "organic_pct",
+    "bet",
+    "pore_vol",
+    "pore_diam",
+    "temp_c",
+    "co2_vol",
+    "rh"
+  ],
+  "observation_count": 1238,
+  "preprocessing": {
+    "categorical": "most-frequent imputation plus one-hot encoding inside sklearn Pipeline",
+    "numeric": "median imputation plus standard scaling inside sklearn Pipeline"
+  },
+  "selected_model": "XGBoost",
+  "target": {
+    "definition": "Workbook-labelled CO2 capacity; endpoint and primary-source basis remain unresolved",
+    "name": "capacity",
+    "unit": "mmol/g"
+  },
+  "track": "EXPLORATORY \u2014 NOT SCIENTIFICALLY VALIDATED",
+  "validation": {
+    "fold_count": 5,
+    "group_column": "publication_group_for_split",
+    "random_seed": 42,
+    "strategy": "DOI-based GroupKFold"
+  }
+}

@@ -28,6 +28,107 @@
   --sidebar-collapsed-width: 82px;
 }
 
+.mp8-page {
+  display: grid;
+  gap: 18px;
+  min-height: 620px;
+}
+
+.mp8-toolbar {
+  display: flex;
+  align-items: end;
+}
+
+.mp8-toolbar .process-field {
+  width: min(340px, 100%);
+}
+
+.mp8-tabs {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 5px;
+  border: 1px solid #dfe6f2;
+  border-radius: 14px;
+  background: #f8fafE;
+}
+
+.mp8-tabs button {
+  border: 0;
+  border-radius: 10px;
+  padding: 10px 12px;
+  background: transparent;
+  color: #69789a;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.mp8-tabs button.active {
+  background: #eaf1ff;
+  color: #244dce;
+  font-weight: 700;
+}
+
+.mp8-content {
+  min-width: 0;
+}
+
+.mp8-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.mp8-card {
+  min-width: 0;
+}
+
+.mp8-card textarea {
+  min-height: 92px;
+  resize: vertical;
+  width: 100%;
+}
+
+.mp8-table-wrap {
+  overflow-x: auto;
+  margin: 12px 0;
+}
+
+.mp8-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.mp8-table th,
+.mp8-table td {
+  border-bottom: 1px solid #e7ecf4;
+  padding: 10px 8px;
+  text-align: left;
+  vertical-align: top;
+}
+
+.mp8-result {
+  margin-top: 14px;
+  padding: 14px;
+  border: 1px solid #e1e7f1;
+  border-radius: 12px;
+  background: #fbfcfe;
+}
+
+.mp8-result pre {
+  max-height: 280px;
+  overflow: auto;
+  white-space: pre-wrap;
+  font-size: 12px;
+}
+
+@media (max-width: 860px) {
+  .mp8-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 * {
   box-sizing: border-box;
 }
@@ -81,6 +182,7 @@ button:focus-visible {
 
 .sidebar__top {
   display: flex;
+  flex: 0 0 auto;
   min-height: 48px;
   align-items: center;
   justify-content: space-between;
@@ -183,6 +285,7 @@ button:focus-visible {
 
 .sidebar__section-label {
   display: flex;
+  flex: 0 0 27px;
   height: 27px;
   align-items: center;
   padding: 0 13px;
@@ -202,8 +305,32 @@ button:focus-visible {
 
 .nav-list {
   display: grid;
+  flex: 1 1 0;
+  min-height: 0;
+  align-content: start;
   gap: 4px;
   margin-top: 9px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-bottom: 4px;
+  scrollbar-color: #536687 rgb(255 255 255 / 5%);
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+}
+
+.nav-list::-webkit-scrollbar {
+  width: 8px;
+}
+
+.nav-list::-webkit-scrollbar-track {
+  border-radius: 8px;
+  background: rgb(255 255 255 / 5%);
+}
+
+.nav-list::-webkit-scrollbar-thumb {
+  border: 2px solid #14213a;
+  border-radius: 8px;
+  background: #536687;
 }
 
 .nav-item {
@@ -270,6 +397,7 @@ button:focus-visible {
 }
 
 .sidebar__bottom {
+  flex: 0 0 auto;
   margin-top: auto;
 }
 
@@ -2215,6 +2343,148 @@ button:focus-visible {
   color: #a4b0c1;
 }
 
+.project-scenario-manager {
+  display: grid;
+  gap: 14px;
+}
+
+.project-scenario-manager__heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.project-scenario-manager__heading h3 {
+  margin: 0 0 5px;
+  color: #263752;
+  font-size: 15px;
+}
+
+.project-scenario-manager__heading p,
+.project-scenario-form > div:first-child p {
+  max-width: 660px;
+  margin: 0;
+  color: #7e8ba0;
+  font-size: 10px;
+  line-height: 1.6;
+}
+
+.project-scenario-manager__actions,
+.project-scenario-card__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+}
+
+.project-scenario-manager__active-label {
+  margin-bottom: -8px;
+}
+
+.project-scenario-manager__message {
+  margin: 0;
+  color: #526782;
+  font-size: 10px;
+  line-height: 1.55;
+}
+
+.project-scenario-manager__message--error {
+  color: #9a4249;
+}
+
+.project-scenario-form {
+  display: grid;
+  gap: 9px;
+  padding: 18px;
+}
+
+.project-scenario-form h4 {
+  margin: 0 0 5px;
+  color: #32425d;
+  font-size: 12px;
+}
+
+.project-scenario-form .field-label,
+.project-scenario-card__edit .field-label {
+  margin-bottom: -5px;
+}
+
+.project-scenario-form input,
+.project-scenario-form select,
+.project-scenario-form textarea,
+.project-scenario-card__edit input,
+.project-scenario-card__edit textarea {
+  width: 100%;
+  min-width: 0;
+}
+
+.project-scenario-form__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.project-scenario-form__footer > span {
+  color: #8491a4;
+  font-size: 9px;
+}
+
+.project-scenario-list {
+  display: grid;
+  gap: 10px;
+}
+
+.project-scenario-card {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 15px;
+  padding: 16px;
+}
+
+.project-scenario-card__content {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+}
+
+.project-scenario-card__title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.project-scenario-card__title h4 {
+  margin: 0;
+  color: #30415e;
+  font-size: 12px;
+}
+
+.project-scenario-card__content p,
+.project-scenario-card__content > span {
+  margin: 0;
+  color: #7e8ba0;
+  font-size: 9px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.project-scenario-card__edit {
+  display: grid;
+  width: 100%;
+  gap: 9px;
+}
+
+.project-scenario-card__actions {
+  justify-content: flex-end;
+  flex: 0 0 auto;
+}
+
 .project-section-empty {
   display: flex;
   min-height: 235px;
@@ -2251,6 +2521,21 @@ button:focus-visible {
   .project-workspace__toolbar {
     align-items: flex-start;
     flex-direction: column;
+  }
+
+  .project-scenario-manager__heading,
+  .project-scenario-card {
+    flex-direction: column;
+  }
+
+  .project-scenario-manager__actions,
+  .project-scenario-card__actions {
+    width: 100%;
+    justify-content: flex-start;
+  }
+
+  .project-scenario-card__actions .button {
+    flex: 1 1 auto;
   }
 
   .project-actions {
@@ -2301,6 +2586,33 @@ button:focus-visible {
 
   .project-section-grid {
     grid-template-columns: 1fr;
+  }
+}
+
+@media (max-height: 520px) {
+  .sidebar {
+    padding-top: 12px;
+    padding-bottom: 12px;
+  }
+
+  .sidebar__top {
+    margin-bottom: 14px;
+  }
+
+  .sidebar__section-label {
+    flex-basis: 23px;
+    height: 23px;
+  }
+
+  .nav-list {
+    margin-top: 4px;
+  }
+
+  .sidebar-note {
+    min-height: 0;
+    margin-bottom: 8px;
+    padding-top: 8px;
+    padding-bottom: 8px;
   }
 }
 
@@ -3979,6 +4291,186 @@ button:focus-visible {
   font-size: 8px;
 }
 
+.engineering-actions {
+  display: flex;
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 5px;
+  text-transform: capitalize;
+}
+
+.engineering-run {
+  grid-column: 1 / -1;
+  border-top: 1px solid #e5eaf2;
+  padding-top: 8px;
+  color: #526178;
+  font-size: 8px;
+}
+
+.engineering-run__heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  text-transform: capitalize;
+}
+
+.engineering-run p {
+  margin: 5px 0;
+}
+
+.engineering-run pre {
+  max-height: 180px;
+  overflow: auto;
+  border: 1px solid #dfe6f1;
+  border-radius: 7px;
+  background: #f7f9fd;
+  padding: 8px;
+  color: #263754;
+  white-space: pre-wrap;
+}
+
+.engineering-run__trace {
+  color: #8290a4;
+}
+
+.process-status--ready {
+  border-color: #bfcdf3;
+  color: #315ee8;
+  background: #edf3ff;
+}
+
+.process-status--blocked {
+  border-color: #d7dce5;
+  color: #64748b;
+  background: #f4f6f9;
+}
+
+.master3-page {
+  display: grid;
+  gap: 16px;
+}
+
+.master3-toolbar {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  border: 1px solid #e5eaf2;
+  border-radius: 14px;
+  background: #fff;
+  padding: 14px;
+}
+
+.master3-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 12px;
+  border: 1px solid #e5eaf2;
+  border-radius: 14px;
+  background: #fff;
+  padding: 14px;
+}
+
+.master3-form h3,
+.master3-results h3 {
+  margin: 0 0 5px;
+  color: #263754;
+  font-size: 12px;
+}
+
+.master3-form p {
+  margin: 0 0 8px;
+  color: #71809a;
+  font-size: 9px;
+}
+
+.master3-form textarea {
+  width: 100%;
+  resize: vertical;
+  border: 1px solid #dfe6f1;
+  border-radius: 8px;
+  background: #fbfcfe;
+  color: #263754;
+  padding: 10px;
+  font: 9px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.master3-results {
+  display: grid;
+  gap: 8px;
+}
+
+.scenario-compare-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.scenario-compare-picker label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid #dfe6f1;
+  border-radius: 8px;
+  background: #fbfcfe;
+  padding: 8px 10px;
+  color: #263754;
+  font-size: 9px;
+}
+
+.scenario-comparison-table {
+  display: grid;
+  gap: 8px;
+}
+
+.scenario-comparison-row {
+  display: grid;
+  grid-template-columns: minmax(150px, 0.7fr) repeat(3, minmax(150px, 1fr));
+  gap: 8px;
+  border: 1px solid #e5eaf2;
+  border-radius: 10px;
+  background: #fff;
+  padding: 10px;
+}
+
+.scenario-comparison-row > div {
+  min-width: 0;
+}
+
+.scenario-comparison-row span,
+.scenario-comparison-row small {
+  display: block;
+  color: #71809a;
+  font-size: 8px;
+}
+
+.scenario-comparison-row pre {
+  max-height: 140px;
+  overflow: auto;
+  background: #f7f9fd;
+  border-radius: 7px;
+  padding: 7px;
+  white-space: pre-wrap;
+  font-size: 8px;
+}
+
+@media (max-width: 760px) {
+  .master3-toolbar,
+  .master3-form {
+    grid-template-columns: 1fr;
+  }
+
+  .master3-form .button {
+    width: 100%;
+  }
+
+  .scenario-comparison-row {
+    grid-template-columns: 1fr;
+  }
+}
+
 .process-delete {
   border: 0;
   color: #7d5361;
@@ -4112,5 +4604,1336 @@ button:focus-visible {
   .process-value-pair {
     grid-template-columns: minmax(0, 1fr) minmax(80px, 0.55fr) minmax(85px, 0.75fr);
     gap: 6px;
+  }
+}
+
+/* Scientific visualization system */
+.scientific-status {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  min-height: 22px;
+  border: 1px solid #dce5f5;
+  border-radius: 999px;
+  background: #f4f7fd;
+  color: #315ee8;
+  padding: 4px 8px;
+  font-size: 8px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.scientific-status--illustrative,
+.scientific-status--literature-backed {
+  border-color: #d4def3;
+  background: #edf3ff;
+  color: #315ee8;
+}
+
+.scientific-status--requires-data,
+.scientific-status--unavailable {
+  border-color: #d9dde6;
+  background: #f4f5f8;
+  color: #65758e;
+}
+
+.scientific-status--engineering-calculation {
+  border-color: #b8caf1;
+  background: #e8f0ff;
+  color: #244dce;
+}
+
+.scientific-provenance {
+  display: grid;
+  gap: 5px;
+  border: 1px solid #dfe6f1;
+  border-left: 3px solid #315ee8;
+  border-radius: 9px;
+  background: #f8fafc;
+  padding: 10px 12px;
+  color: #526178;
+  font-size: 9px;
+}
+
+.scientific-provenance strong {
+  color: #263754;
+  font-size: 9px;
+}
+
+.scientific-provenance div {
+  display: grid;
+  gap: 3px;
+  line-height: 1.5;
+}
+
+.visualization-control-center {
+  display: grid;
+  gap: 14px;
+}
+
+.visualization-control-center__header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 18px;
+  border: 1px solid #dfe6f1;
+  border-radius: 16px;
+  background:
+    linear-gradient(135deg, rgba(49, 94, 232, 0.05), transparent 42%),
+    #fff;
+  padding: 18px;
+}
+
+.visualization-control-center__header h2 {
+  max-width: 620px;
+  margin: 5px 0 0;
+  color: #17233c;
+  font-size: 22px;
+  line-height: 1.15;
+}
+
+.visualization-mode-switch {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  border: 1px solid #e5eaf2;
+  border-radius: 12px;
+  background: #fff;
+  padding: 10px;
+}
+
+.visualization-mode-switch button {
+  min-height: 34px;
+  border: 1px solid #dfe6f1;
+  border-radius: 8px;
+  background: #fbfcfe;
+  color: #526178;
+  padding: 7px 10px;
+  font-size: 9px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.visualization-mode-switch button.active {
+  border-color: #9db5ee;
+  background: #eaf1ff;
+  color: #244dce;
+}
+
+.visualization-mode-switch p {
+  flex: 1 1 230px;
+  margin: 0 0 0 5px;
+  color: #71809a;
+  font-size: 9px;
+  line-height: 1.5;
+}
+
+.presentation-launch {
+  display: grid;
+  justify-items: end;
+  gap: 7px;
+}
+
+.presentation-launch label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: #71809a;
+  font-size: 8px;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+
+.presentation-launch select {
+  min-height: 32px;
+  max-width: 220px;
+  border: 1px solid #dfe6f1;
+  border-radius: 8px;
+  background: #fff;
+  color: #263754;
+  padding: 5px 8px;
+  font: inherit;
+  text-transform: none;
+}
+
+.visualization-context-bar {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  border: 1px solid #e5eaf2;
+  border-radius: 12px;
+  background: #fff;
+  padding: 10px;
+}
+
+.visualization-context-bar label,
+.interactive-process-explorer__context label {
+  display: grid;
+  min-width: 180px;
+  gap: 5px;
+  color: #71809a;
+  font-size: 8px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.visualization-context-bar select,
+.interactive-process-explorer__context select {
+  min-height: 36px;
+  border: 1px solid #dfe6f1;
+  border-radius: 8px;
+  background: #fbfcfe;
+  color: #263754;
+  padding: 7px 9px;
+  font-size: 10px;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.visualization-module-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 10px;
+}
+
+.visualization-module-card {
+  overflow: hidden;
+  display: grid;
+  border: 1px solid #dfe6f1;
+  border-radius: 13px;
+  background: #fff;
+  color: inherit;
+  padding: 0;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 180ms ease, transform 180ms ease, box-shadow 180ms ease;
+}
+
+.visualization-module-card:hover,
+.visualization-module-card:focus-visible {
+  border-color: #aec2f2;
+  box-shadow: 0 12px 32px rgb(37 70 139 / 10%);
+  transform: translateY(-2px);
+  outline: none;
+}
+
+.visualization-module-card__preview {
+  position: relative;
+  height: 92px;
+  overflow: hidden;
+  background:
+    radial-gradient(circle at 50% 55%, rgba(93, 151, 255, 0.30), transparent 26%),
+    linear-gradient(145deg, #10203d, #1b3157);
+}
+
+.visualization-grid {
+  position: absolute;
+  inset: 40% -20% -60%;
+  transform: perspective(180px) rotateX(62deg);
+  background-image:
+    linear-gradient(rgba(137, 188, 255, 0.20) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(137, 188, 255, 0.20) 1px, transparent 1px);
+  background-size: 14px 14px;
+}
+
+.visualization-orb {
+  position: absolute;
+  z-index: 2;
+  left: 50%;
+  top: 50%;
+  width: 34px;
+  height: 34px;
+  border: 1px solid #82b7ff;
+  border-radius: 50%;
+  box-shadow: 0 0 22px rgba(89, 169, 255, 0.45);
+  transform: translate(-50%, -50%);
+}
+
+.visualization-module-card__body {
+  display: grid;
+  gap: 7px;
+  min-height: 142px;
+  padding: 12px;
+}
+
+.visualization-module-card__body h3 {
+  margin: 0;
+  color: #263754;
+  font-size: 12px;
+}
+
+.visualization-module-card__body p {
+  margin: 0;
+  color: #71809a;
+  font-size: 9px;
+  line-height: 1.55;
+}
+
+.visualization-active-panel {
+  min-height: 420px;
+  border: 1px solid #dfe6f1;
+  border-radius: 16px;
+  background: #fff;
+  padding: 12px;
+}
+
+.visualization-stage,
+.process-explorer {
+  display: grid;
+  grid-template-columns: minmax(0, 1.7fr) minmax(230px, 0.55fr);
+  gap: 12px;
+  min-height: 410px;
+}
+
+.molecular-scene,
+.process-scene {
+  position: relative;
+  min-height: 390px;
+  overflow: hidden;
+  border-radius: 13px;
+  background: #0d1b36;
+}
+
+.molecular-scene--compact {
+  min-height: 290px;
+}
+
+.molecular-scene__canvas,
+.process-scene {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
+.scientific-three-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  cursor: grab;
+}
+
+.scientific-three-canvas:active {
+  cursor: grabbing;
+}
+
+.molecular-scene__controls {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid rgba(196, 216, 250, 0.18);
+  border-radius: 999px;
+  background: rgba(13, 27, 54, 0.82);
+  backdrop-filter: blur(12px);
+  padding: 5px;
+}
+
+.molecular-scene__controls button,
+.molecular-scene__controls select {
+  min-height: 28px;
+  border: 1px solid rgba(196, 216, 250, 0.20);
+  border-radius: 999px;
+  background: rgba(49, 94, 232, 0.28);
+  color: #edf4ff;
+  padding: 4px 8px;
+  font-size: 8px;
+}
+
+.molecular-scene__controls label {
+  color: #c8d7f2;
+  font-size: 8px;
+}
+
+.molecular-scene__reduced-motion {
+  max-width: 130px;
+  color: #c8d7f2;
+  font-size: 8px;
+}
+
+.scientific-fallback {
+  position: absolute;
+  inset: 20%;
+  display: grid;
+  place-content: center;
+  border: 1px solid rgba(191, 210, 246, 0.20);
+  border-radius: 12px;
+  background: rgba(12, 25, 55, 0.92);
+  color: #eef4ff;
+  text-align: center;
+  padding: 18px;
+}
+
+.scientific-scene-loading {
+  display: grid;
+  min-height: 320px;
+  place-items: center;
+  border: 1px solid rgba(190, 210, 248, 0.12);
+  border-radius: 12px;
+  background: #0d1b36;
+  color: #d7e5ff;
+  font-size: 13px;
+}
+
+.chemical-explorer {
+  display: grid;
+  grid-template-columns: minmax(240px, 0.8fr) minmax(260px, 1fr) minmax(220px, 0.7fr);
+  gap: 12px;
+  min-height: 390px;
+}
+
+.chemical-explorer__structure,
+.chemical-explorer__states,
+.interactive-process-explorer__grid article,
+.presentation-data article,
+.presentation-panel {
+  border: 1px solid #e5eaf2;
+  border-radius: 12px;
+  background: #fbfcfe;
+  padding: 14px;
+}
+
+.chemical-explorer__structure {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background:
+    radial-gradient(circle at 50% 45%, rgba(49, 94, 232, 0.08), transparent 45%),
+    #fbfcfe;
+}
+
+.chemical-explorer__animation {
+  position: relative;
+  width: min(100%, 300px);
+  min-height: 135px;
+  overflow: hidden;
+  border: 1px solid #dfe6f1;
+  border-radius: 10px;
+  background:
+    radial-gradient(circle at 50% 50%, rgba(49, 94, 232, 0.08), transparent 55%),
+    #f5f8fe;
+}
+
+.conceptual-co2 {
+  position: absolute;
+  z-index: 2;
+  top: 20%;
+  left: 12%;
+  border: 1px solid #91a9d2;
+  border-radius: 999px;
+  background: #fff;
+  color: #244dce;
+  padding: 7px 10px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+}
+
+.amine-surface {
+  position: absolute;
+  right: 7%;
+  bottom: 14%;
+  left: 7%;
+  display: flex;
+  justify-content: space-around;
+  border-top: 3px solid #7794ca;
+  background-image: radial-gradient(circle, #c3d0e5 2px, transparent 3px);
+  background-size: 24px 24px;
+  padding-top: 8px;
+}
+
+.amine-surface span {
+  display: grid;
+  width: 25px;
+  height: 25px;
+  place-items: center;
+  border: 1px solid #315ee8;
+  border-radius: 50%;
+  background: #edf3ff;
+  color: #244dce;
+  font-size: 10px;
+  font-weight: 800;
+}
+
+.chemical-explorer__animation--approach .conceptual-co2 {
+  animation: conceptual-approach 2.8s ease-in-out infinite alternate;
+}
+
+.chemical-explorer__animation--adsorption .conceptual-co2 {
+  top: 47%;
+  left: 53%;
+  animation: conceptual-adsorbed 1.8s ease-in-out infinite alternate;
+}
+
+.chemical-explorer__animation--desorption .conceptual-co2 {
+  left: 56%;
+  animation: conceptual-desorption 2.8s ease-in-out infinite alternate;
+}
+
+.chemical-explorer__interaction-controls {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 5px;
+  margin: 8px 0;
+}
+
+.chemical-explorer__interaction-controls button,
+.process-equipment-options button {
+  min-height: 30px;
+  border: 1px solid #d8e0ec;
+  border-radius: 999px;
+  background: #fff;
+  color: #526178;
+  padding: 5px 9px;
+  font-size: 9px;
+  cursor: pointer;
+}
+
+.chemical-explorer__interaction-controls button.active,
+.process-equipment-options button.active {
+  border-color: #9db5ee;
+  background: #eaf1ff;
+  color: #244dce;
+}
+
+.amine-structure {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 3px;
+  color: #526178;
+  font-size: 8px;
+  font-weight: 800;
+}
+
+.amine-structure span:nth-child(odd) {
+  border: 1px solid #315ee8;
+  border-radius: 999px;
+  background: #edf3ff;
+  color: #244dce;
+  padding: 5px 6px;
+}
+
+.amine-network {
+  display: block;
+  width: 160px;
+  height: 100px;
+  overflow: visible;
+}
+
+.amine-network__bonds line {
+  stroke: #71809a;
+  stroke-width: 2;
+}
+
+.amine-network__nodes circle {
+  fill: #edf3ff;
+  stroke: #315ee8;
+  stroke-width: 1.5;
+}
+
+.amine-network__nodes text {
+  fill: #244dce;
+  font-size: 9px;
+  font-weight: 800;
+  text-anchor: middle;
+}
+
+.chemical-explorer__structure > small {
+  max-width: 260px;
+  margin-top: 6px;
+  color: #71809a;
+  font-size: 8px;
+  line-height: 1.5;
+  text-align: center;
+}
+
+@keyframes conceptual-approach {
+  from { transform: translateX(0); }
+  to { transform: translateX(118px); }
+}
+
+@keyframes conceptual-adsorbed {
+  from { transform: translateY(0); }
+  to { transform: translateY(-4px); }
+}
+
+@keyframes conceptual-desorption {
+  from { transform: translate(0, 25px); }
+  to { transform: translate(-100px, -15px); }
+}
+
+.amine-node {
+  display: grid;
+  place-items: center;
+  width: 58px;
+  height: 58px;
+  border: 2px solid #315ee8;
+  border-radius: 50%;
+  background: #eef4ff;
+  color: #244dce;
+  font-weight: 900;
+  box-shadow: 0 8px 24px rgba(49, 94, 232, 0.12);
+}
+
+.amine-bond {
+  color: #71809a;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  padding: 8px;
+}
+
+.chemical-explorer__states {
+  display: grid;
+  gap: 8px;
+}
+
+.chemical-explorer__states article {
+  border-bottom: 1px solid #edf1f7;
+  color: #526178;
+  padding: 7px 0;
+  font-size: 9px;
+}
+
+.chemical-explorer__states strong {
+  color: #263754;
+}
+
+.scientific-chart {
+  min-height: 390px;
+  border: 1px solid #e5eaf2;
+  border-radius: 12px;
+  background: #fbfcfe;
+  padding: 14px;
+}
+
+.scientific-chart--blocked {
+  display: grid;
+  place-content: center;
+  text-align: center;
+  gap: 8px;
+}
+
+.scientific-chart--blocked h3,
+.scientific-chart__heading h3 {
+  margin: 4px 0;
+  color: #263754;
+  font-size: 12px;
+}
+
+.scientific-chart__heading {
+  display: flex;
+  justify-content: space-between;
+  color: #71809a;
+  font-size: 8px;
+}
+
+.scientific-chart__heading label {
+  display: grid;
+  gap: 4px;
+  color: #71809a;
+  font-size: 8px;
+}
+
+.scientific-chart__heading select {
+  min-height: 30px;
+  border: 1px solid #dfe6f1;
+  border-radius: 7px;
+  background: #fff;
+  color: #263754;
+  padding: 5px 8px;
+  font: inherit;
+}
+
+.scientific-chart__unavailable {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  margin: 14px 0;
+  border-left: 3px solid #aebedc;
+  background: #f2f5fa;
+  padding: 10px 12px;
+  color: #526178;
+  font-size: 9px;
+  line-height: 1.55;
+}
+
+.scientific-chart__unavailable p {
+  margin: 0;
+}
+
+.scientific-result-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+  margin: 12px 0;
+}
+
+.scientific-result-grid article {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  border: 1px solid #e1e8f2;
+  border-radius: 9px;
+  background: #fff;
+  padding: 10px;
+}
+
+.scientific-result-grid span,
+.scientific-result-grid small {
+  color: #71809a;
+  font-size: 8px;
+  overflow-wrap: anywhere;
+}
+
+.scientific-result-grid strong {
+  color: #263754;
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+
+.scientific-chart svg {
+  width: 100%;
+  max-height: 280px;
+}
+
+.process-explorer__panel {
+  border: 1px solid #e5eaf2;
+  border-radius: 12px;
+  background: #fbfcfe;
+  padding: 14px;
+  color: #526178;
+  font-size: 9px;
+}
+
+.process-explorer__panel h3 {
+  color: #263754;
+}
+
+.process-explorer__panel dl {
+  display: grid;
+  gap: 5px;
+  margin-top: 14px;
+}
+
+.process-explorer__panel dt {
+  color: #71809a;
+  font-weight: 800;
+}
+
+.process-explorer__panel dd {
+  margin: 0;
+}
+
+.process-equipment-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 12px;
+}
+
+.interactive-process-explorer {
+  display: grid;
+  gap: 12px;
+}
+
+.interactive-process-explorer__context {
+  display: flex;
+  gap: 10px;
+}
+
+.interactive-process-explorer__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.interactive-process-explorer__grid pre,
+.presentation-data pre,
+.scientific-chart pre {
+  max-height: 220px;
+  overflow: auto;
+  background: #f2f5fa;
+  border-radius: 8px;
+  padding: 9px;
+  white-space: pre-wrap;
+  font-size: 8px;
+}
+
+.visualization-run {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px;
+  border-bottom: 1px solid #edf1f7;
+  padding: 7px 0;
+  color: #526178;
+  font-size: 9px;
+}
+
+.visualization-run small {
+  grid-column: 1 / -1;
+  color: #71809a;
+}
+
+.presentation-mode {
+  position: fixed;
+  z-index: 1000;
+  inset: 0;
+  display: grid;
+  grid-template-rows: 68px minmax(0, 1fr) 76px;
+  background:
+    radial-gradient(circle at 72% 30%, rgba(71, 125, 255, 0.16), transparent 30%),
+    #09142a;
+  color: #edf4ff;
+}
+
+.presentation-mode__header,
+.presentation-mode__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-color: rgba(190, 210, 248, 0.12);
+  padding: 12px 24px;
+}
+
+.presentation-mode__header {
+  border-bottom: 1px solid rgba(190, 210, 248, 0.12);
+}
+
+.presentation-mode__header > div,
+.presentation-mode__footer {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.presentation-mode__header span {
+  color: #91a9d2;
+  font-size: 10px;
+}
+
+.presentation-mode__header button,
+.presentation-mode__footer button {
+  min-height: 34px;
+  border: 1px solid rgba(190, 210, 248, 0.18);
+  border-radius: 8px;
+  background: rgba(49, 94, 232, 0.18);
+  color: #edf4ff;
+  padding: 7px 10px;
+  cursor: pointer;
+}
+
+.presentation-mode__footer {
+  border-top: 1px solid rgba(190, 210, 248, 0.12);
+}
+
+.presentation-mode__footer nav {
+  display: flex;
+  gap: 5px;
+}
+
+.presentation-mode__footer nav button {
+  width: 8px;
+  height: 8px;
+  min-height: 8px;
+  border: 0;
+  border-radius: 50%;
+  background: #657ca8;
+  padding: 0;
+}
+
+.presentation-mode__footer nav button.active {
+  background: #86b6ff;
+  box-shadow: 0 0 12px rgba(134, 182, 255, 0.72);
+}
+
+.presentation-mode__content {
+  min-height: 0;
+  overflow: auto;
+  padding: 24px 8vw;
+}
+
+.presentation-mode__error {
+  margin-bottom: 12px;
+  border: 1px solid rgba(255, 190, 190, 0.34);
+  border-radius: 9px;
+  background: rgba(99, 34, 48, 0.65);
+  color: #ffe4e8;
+  padding: 10px 12px;
+  font-size: 11px;
+}
+
+.presentation-mode__content .molecular-scene,
+.presentation-mode__content .process-scene {
+  min-height: 480px;
+  border: 1px solid rgba(190, 210, 248, 0.12);
+}
+
+.presentation-panel,
+.presentation-data {
+  max-width: 920px;
+  margin: auto;
+  border-color: rgba(190, 210, 248, 0.12);
+  background: rgba(17, 34, 68, 0.74);
+  color: #dfe9fa;
+  padding: 32px;
+}
+
+.presentation-data details,
+.scientific-chart details {
+  margin-top: 8px;
+  color: inherit;
+  font-size: 9px;
+}
+
+.presentation-data summary,
+.scientific-chart summary {
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.presentation-panel h2,
+.presentation-panel strong {
+  color: #f4f7ff;
+}
+
+.presentation-adsorption {
+  display: grid;
+  grid-template-columns: 1fr 0.65fr;
+  align-items: center;
+  gap: 24px;
+}
+
+@media (max-width: 1100px) {
+  .visualization-module-grid {
+    grid-template-columns: repeat(3, minmax(150px, 1fr));
+  }
+  .chemical-explorer,
+  .visualization-stage,
+  .process-explorer {
+    grid-template-columns: 1fr;
+  }
+  .chemical-explorer__states {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .scenario-comparison-row {
+    grid-template-columns: repeat(2, minmax(150px, 1fr));
+  }
+}
+
+@media (max-width: 760px) {
+  .visualization-control-center__header,
+  .visualization-context-bar,
+  .interactive-process-explorer__context,
+  .presentation-mode__header {
+    align-items: stretch;
+    flex-direction: column;
+  }
+  .presentation-launch {
+    justify-items: stretch;
+  }
+  .presentation-launch label {
+    justify-content: space-between;
+  }
+  .visualization-module-grid {
+    grid-template-columns: 1fr;
+  }
+  .visualization-module-card {
+    grid-template-columns: 120px 1fr;
+  }
+  .visualization-module-card__preview {
+    height: 100%;
+    min-height: 150px;
+  }
+  .chemical-explorer__states,
+  .interactive-process-explorer__grid,
+  .presentation-adsorption {
+    grid-template-columns: 1fr;
+  }
+  .molecular-scene,
+  .process-scene {
+    min-height: 320px;
+  }
+  .presentation-mode {
+    grid-template-rows: auto minmax(0, 1fr) auto;
+  }
+  .presentation-mode__header,
+  .presentation-mode__footer {
+    padding: 10px;
+  }
+  .presentation-mode__footer nav {
+    display: none;
+  }
+  .presentation-mode__content {
+    padding: 12px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .visualization-module-card,
+  .visualization-orb,
+  .molecular-scene__controls button,
+  .chemical-explorer__animation *,
+  .presentation-mode *,
+  .process-equipment-options button {
+    transition: none;
+    animation: none !important;
+  }
+}
+/* Scientific foundation workspace */
+.scientific-foundation {
+  display: grid;
+  gap: 1rem;
+}
+
+.scientific-foundation__toolbar,
+.scientific-foundation__basis-intro,
+.scientific-foundation__record header,
+.scientific-foundation__gap header,
+.scientific-foundation__calculation header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.scientific-foundation__toolbar {
+  align-items: center;
+  padding: 1.25rem;
+}
+
+.scientific-foundation__toolbar h2,
+.scientific-foundation h3,
+.scientific-foundation h4,
+.scientific-foundation h5 {
+  margin: 0.25rem 0 0.5rem;
+}
+
+.scientific-foundation__toolbar p,
+.scientific-foundation__record p,
+.scientific-foundation__gap p,
+.scientific-foundation__basis-section > div:first-child p,
+.scientific-foundation__basis-intro p {
+  color: var(--color-text-muted);
+}
+
+.scientific-foundation__tabs,
+.scientific-foundation__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.scientific-foundation__layout {
+  display: grid;
+  grid-template-columns: minmax(18rem, 0.78fr) minmax(0, 1.4fr);
+  align-items: start;
+  gap: 1rem;
+}
+
+.scientific-foundation__form,
+.scientific-foundation__records,
+.scientific-foundation__basis-section,
+.scientific-foundation__record,
+.scientific-foundation__gap,
+.scientific-foundation__calculation {
+  display: grid;
+  gap: 1rem;
+}
+
+.scientific-foundation__form {
+  padding: 1.25rem;
+}
+
+.scientific-foundation__records {
+  min-width: 0;
+}
+
+.scientific-foundation__record,
+.scientific-foundation__gap,
+.scientific-foundation__calculation,
+.scientific-foundation__basis-section,
+.scientific-foundation__records > .surface-card {
+  padding: 1.25rem;
+}
+
+.scientific-foundation__record header > div,
+.scientific-foundation__gap header > div {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+
+.scientific-foundation__record header small {
+  color: var(--color-text-muted);
+  text-align: right;
+}
+
+.scientific-foundation__value {
+  font-size: 1.2rem;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.scientific-foundation__record dl,
+.scientific-foundation__calculation dl {
+  display: grid;
+  grid-template-columns: minmax(9rem, 0.35fr) minmax(0, 1fr);
+  gap: 0.5rem 1rem;
+  margin: 0;
+}
+
+.scientific-foundation__record dt,
+.scientific-foundation__calculation dt {
+  color: var(--color-text-muted);
+  font-weight: 600;
+}
+
+.scientific-foundation__record dd,
+.scientific-foundation__calculation dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.scientific-foundation__review {
+  display: grid;
+  gap: 0.75rem;
+  border-top: 1px solid var(--color-border);
+  padding-top: 1rem;
+}
+
+.scientific-foundation__message {
+  border-radius: 0.75rem;
+  background: var(--color-ice);
+  padding: 0.9rem 1rem;
+}
+
+.scientific-foundation__message--error {
+  color: var(--color-danger, #a83232);
+}
+
+.scientific-foundation__two-column {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.8rem;
+}
+
+.scientific-foundation__basis-section > div:first-child {
+  margin-bottom: 0.25rem;
+}
+
+.scientific-foundation__basis-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+}
+
+.scientific-foundation__basis-field {
+  display: grid;
+  align-content: start;
+  gap: 0.7rem;
+  border: 1px solid var(--color-border);
+  border-radius: 0.9rem;
+  padding: 1rem;
+  min-width: 0;
+}
+
+.scientific-foundation__field-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.6rem;
+}
+
+.scientific-foundation__basis-field > p,
+.scientific-foundation__field-guidance,
+.scientific-foundation__hint {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+
+.scientific-foundation__priority {
+  flex: 0 0 auto;
+  border-radius: 999px;
+  background: var(--color-ice);
+  padding: 0.2rem 0.55rem;
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.scientific-foundation__priority--p1 {
+  color: var(--color-danger, #a83232);
+}
+
+.scientific-foundation__priority--p2 {
+  color: var(--color-warning, #8b5a00);
+}
+
+.scientific-foundation__literature-parameters {
+  display: grid;
+  gap: 0.5rem;
+  border-top: 1px solid var(--color-border);
+  padding-top: 0.75rem;
+}
+
+.scientific-foundation__literature-parameters > div {
+  overflow-wrap: anywhere;
+  color: var(--color-text-muted);
+  font-size: 0.9rem;
+}
+
+.scientific-foundation__template-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+}
+
+.scientific-foundation__template-grid article {
+  display: grid;
+  align-content: start;
+  gap: 0.8rem;
+  padding: 1.25rem;
+  min-width: 0;
+}
+
+.scientific-foundation__template-grid p {
+  color: var(--color-text-muted);
+  font-size: 0.82rem;
+  overflow-wrap: anywhere;
+}
+
+.visualization-process-flow {
+  display: grid;
+  gap: 1rem;
+}
+
+.visualization-process-flow__toolbar,
+.process-scene-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+}
+
+.visualization-process-flow svg {
+  width: 100%;
+  max-height: 380px;
+  border: 1px solid var(--color-border);
+  border-radius: 1rem;
+  background: #fbfcff;
+}
+
+.process-flow-line {
+  stroke: #315ee8;
+  stroke-width: 3;
+  stroke-dasharray: 7 5;
+}
+
+.process-flow-node {
+  fill: #ffffff;
+  stroke: #aebedc;
+  stroke-width: 2;
+  cursor: pointer;
+}
+
+.process-flow-node--selected {
+  fill: #eaf1ff;
+  stroke: #315ee8;
+  stroke-width: 3;
+}
+
+.process-flow-label {
+  fill: #14213d;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.process-flow-value {
+  fill: #71809a;
+  font-size: 11px;
+}
+
+.visualization-process-flow__detail,
+.visualization-snapshot-table,
+.visualization-analytics-grid {
+  border: 1px solid var(--color-border);
+  border-radius: 1rem;
+  background: #ffffff;
+  padding: 1rem;
+}
+
+.visualization-process-flow__detail dl,
+.visualization-snapshot-table table {
+  width: 100%;
+}
+
+.visualization-process-flow__detail dl {
+  display: grid;
+  grid-template-columns: minmax(8rem, 0.35fr) minmax(0, 1fr);
+  gap: 0.5rem;
+  margin: 0.75rem 0 0;
+}
+
+.visualization-process-flow__detail dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.visualization-analytics-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+  border: 0;
+  background: transparent;
+  padding: 0;
+}
+
+.visualization-snapshot-table {
+  overflow-x: auto;
+}
+
+.visualization-snapshot-table table {
+  border-collapse: collapse;
+  font-size: 0.88rem;
+}
+
+.visualization-snapshot-table th,
+.visualization-snapshot-table td {
+  border-bottom: 1px solid var(--color-border);
+  padding: 0.65rem;
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 1050px) {
+  .scientific-foundation__layout,
+  .scientific-foundation__basis-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 700px) {
+  .scientific-foundation__toolbar,
+  .scientific-foundation__basis-intro {
+    flex-direction: column;
+  }
+
+  .scientific-foundation__two-column,
+  .scientific-foundation__template-grid {
+    grid-template-columns: 1fr;
   }
 }

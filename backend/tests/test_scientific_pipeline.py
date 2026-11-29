@@ -485,3 +485,51 @@ def test_prediction_is_unavailable_and_approval_stays_blocked(scientific_client,
         assert stored is not None
         assert stored.status == "rejected"
         assert session.query(MaterialRecord).count() == 0
+
+
+def test_scientific_ml_dataset_and_training_remain_blocked(scientific_client, scientific_context):
+    email = "ml-workflow-owner@example.com"
+    csrf_token = _register_and_login(scientific_client, email)
+    project_id = _create_project(scientific_client, csrf_token, "ML governance test")
+
+    validation = scientific_client.get("/api/ml/dataset-validation")
+    assert validation.status_code == 200
+    validation_json = validation.json()
+    assert validation_json["dimensions"]["rows"] == 1241
+    assert validation_json["protected_dataset_hash_matches"] is True
+    assert validation_json["approval_status"] == "rejected"
+
+    approval = scientific_client.post(
+        f"/api/ml/projects/{project_id}/dataset-approvals",
+        headers={"X-CSRF-Token": csrf_token},
+        json={
+            "dataset_sha256": validation_json["dataset_sha256"],
+            "target_definition": {"name": "CO2 Capacity (mmol/g)", "endpoint_status": "unresolved"},
+            "feature_manifest": {"features": ["support", "temp_c"], "doi_usage": "grouping_only"},
+            "source_verification": {
+                "primary_sources_verified": False,
+                "target_endpoint_verified": False,
+                "target_unit_verified": False,
+                "conditions_comparable": False,
+                "cycle_conditions_separated": False,
+            },
+            "unresolved_evidence": validation_json["unresolved_evidence"],
+        },
+    )
+    assert approval.status_code == 201
+    assert approval.json()["status"] == "pending_review"
+
+    training = scientific_client.post(
+        f"/api/ml/projects/{project_id}/training-runs",
+        headers={"X-CSRF-Token": csrf_token},
+        json={
+            "dataset_identifier": "data/processed/modeling_dataset.csv",
+            "dataset_sha256": validation_json["dataset_sha256"],
+            "features": ["support", "temp_c"],
+            "random_seed": 42,
+        },
+    )
+    assert training.status_code == 201
+    assert training.json()["status"] == "blocked"
+    assert "NOT APPROVED" in " ".join(training.json()["limitations"])
+    assert training.json()["summary_metrics"] == {}

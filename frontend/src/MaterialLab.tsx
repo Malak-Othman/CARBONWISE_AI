@@ -23,6 +23,7 @@ interface MaterialLabProps {
   projects: Project[];
   selectedProjectId: string | null;
   onSelectProject: (projectId: string | null) => void;
+  onUnsavedChangesChange: (source: string, dirty: boolean) => void;
   onNavigateToProjects: () => void;
 }
 
@@ -85,6 +86,7 @@ export default function MaterialLab({
   projects,
   selectedProjectId,
   onSelectProject,
+  onUnsavedChangesChange,
   onNavigateToProjects,
 }: MaterialLabProps) {
   const [materials, setMaterials] = useState<Material[]>([]);
@@ -211,6 +213,42 @@ export default function MaterialLab({
     () => [...new Set(selectedMaterials.flatMap((material) => material.properties.map((item) => item.label)))],
     [selectedMaterials],
   );
+  const hasUnsavedInputs = useMemo(
+    () =>
+      Boolean(
+        editingMaterialId ||
+          materialName.trim() ||
+          description.trim() ||
+          sourceReference.trim() ||
+          importName.trim() ||
+          importRow.trim() ||
+          mappingConfirmed ||
+          properties.some((property) =>
+            [
+              property.label,
+              property.value,
+              property.unit,
+              property.unitSource,
+              property.provenance,
+            ].some((value) => value.trim()),
+          ),
+      ),
+    [
+      description,
+      editingMaterialId,
+      importName,
+      importRow,
+      mappingConfirmed,
+      materialName,
+      properties,
+      sourceReference,
+    ],
+  );
+
+  useEffect(() => {
+    onUnsavedChangesChange("material-lab", hasUnsavedInputs);
+    return () => onUnsavedChangesChange("material-lab", false);
+  }, [hasUnsavedInputs, onUnsavedChangesChange]);
 
   function updateProperty(index: number, patch: Partial<PropertyDraft>) {
     setProperties((current) =>
@@ -352,7 +390,20 @@ export default function MaterialLab({
           <select
             aria-label="Select material project"
             value={selectedProjectId ?? ""}
-            onChange={(event) => onSelectProject(event.target.value || null)}
+            onChange={(event) => {
+              const nextProjectId = event.target.value || null;
+              if (
+                nextProjectId !== selectedProjectId &&
+                hasUnsavedInputs &&
+                !window.confirm("You have unsaved material inputs. Switch projects and discard them?")
+              ) {
+                return;
+              }
+              if (nextProjectId !== selectedProjectId) {
+                onUnsavedChangesChange("material-lab", false);
+              }
+              onSelectProject(nextProjectId);
+            }}
             disabled={projects.length === 0}
           >
             {projects.length === 0 && <option value="">No projects available</option>}

@@ -1,1 +1,2 @@
 technology_name,description,technology_class,data_classification,source_reference,limitations
+"Amine-impregnated mesoporous activated carbon (PEI600/TETA)","Laboratory mesoporous activated carbon impregnated with PEI600 or TETA. Exact study conditions and capacities are retained as literature data.",amine-functionalized solid adsorbent,Literature Data,https://doi.org/10.1016/j.micromeso.2015.01.044,No validated full process performance; energy duty; working capacity; scale-up; or industrial applicability is inferred.

@@ -14,6 +14,7 @@ from backend.app.db.base import Base
 from backend.app.db.session import make_engine
 from backend.app.main import create_app
 from backend.app.models.dataset import Dataset
+from backend.app.models.engineering import CalculationRun
 from backend.app.models.process_design import (
     CaptureTechnologyRegistry,
     IndustryRegistry,
@@ -494,3 +495,440 @@ def test_only_reviewer_can_verify_reference_parameter_with_source_evidence(proce
         },
     )
     assert refused.status_code == 422
+
+
+def test_engineering_calculation_run_is_owner_scoped_and_reproducible(process_context):
+    client, _, _ = process_context
+    owner_csrf = _register(client, "engineering-owner@example.com")
+    owner_project = _create_project(client, owner_csrf, "Engineering test project")
+
+    stream_response = client.post(
+        f"/api/process/projects/{owner_project}/gas-streams",
+        headers={"X-CSRF-Token": owner_csrf},
+        json={
+            "industry_code": "steel",
+            "source_id": None,
+            "name": "Synthetic mass-balance stream",
+            "composition_basis": "dry",
+            "components": [
+                {"component_code": "co2", "value": "0.20", "unit": "kg/kg",
+                 "data_classification": "user_input", "verification_status": "user_supplied"},
+                {"component_code": "n2", "value": "60", "unit": "wt%",
+                 "data_classification": "user_input", "verification_status": "user_supplied"},
+                {"component_code": "o2", "value": "0.20", "unit": "mass fraction",
+                 "data_classification": "user_input", "verification_status": "user_supplied"},
+            ],
+            "conditions": {
+                "gas_flow_rate": {"value": "3600", "unit": "kg/h",
+                                  "data_classification": "user_input",
+                                  "verification_status": "user_supplied"},
+                "wet_dry_basis": "dry",
+            },
+            "data_classification": "user_input",
+            "verification_status": "user_supplied",
+        },
+    )
+    assert stream_response.status_code == 201, stream_response.text
+
+    scenario_response = client.post(
+        f"/api/process/projects/{owner_project}/scenarios",
+        headers={"X-CSRF-Token": owner_csrf},
+        json={
+            "name": "Synthetic mass-balance scenario",
+            "industry_code": "steel",
+            "source_id": None,
+            "gas_stream_id": stream_response.json()["id"],
+            "literature_case_id": None,
+            "technology_code": BUILTIN_TECHNOLOGY,
+            "configuration_id": None,
+            "material_id": None,
+            "operating_overrides": {},
+            "notes": "Software test only.",
+        },
+    )
+    assert scenario_response.status_code == 201, scenario_response.text
+    scenario_id = scenario_response.json()["id"]
+
+    first = client.post(
+        f"/api/process/projects/{owner_project}/scenarios/{scenario_id}/calculations",
+        headers={"X-CSRF-Token": owner_csrf},
+        json={"calculation_type": "mass_balance"},
+    )
+    assert first.status_code == 201, first.text
+    first_run = first.json()
+    assert first_run["status"] == "ready"
+    assert first_run["results"]["component_fraction_sum"] == "1"
+    assert len(first_run["input_hash"]) == 64
+
+    second = client.post(
+        f"/api/process/projects/{owner_project}/scenarios/{scenario_id}/calculations",
+        headers={"X-CSRF-Token": owner_csrf},
+        json={"calculation_type": "mass_balance"},
+    )
+    assert second.status_code == 201
+    assert second.json()["input_hash"] == first_run["input_hash"]
+
+    other_csrf = _register(client, "engineering-other@example.com")
+    other_project = _create_project(client, other_csrf, "Other engineering project")
+    denied = client.post(
+        f"/api/process/projects/{other_project}/scenarios/{scenario_id}/calculations",
+        headers={"X-CSRF-Token": other_csrf},
+        json={"calculation_type": "mass_balance"},
+    )
+    assert denied.status_code == 404
+
+
+def test_scenario_drafts_support_descriptions_and_reject_unsafe_or_cross_owner_deletion(process_context):
+    client, session_factory, _ = process_context
+    owner_email = "scenario-owner@example.com"
+    owner_csrf = _register(client, owner_email)
+    owner_project = _create_project(client, owner_csrf, "Scenario draft project")
+    created = client.post(
+        f"/api/process/projects/{owner_project}/scenarios",
+        headers={"X-CSRF-Token": owner_csrf},
+        json={
+            "name": "Baseline draft",
+            "industry_code": "other_custom",
+            "technology_code": BUILTIN_TECHNOLOGY,
+            "source_id": None,
+            "gas_stream_id": None,
+            "literature_case_id": None,
+            "configuration_id": None,
+            "material_id": None,
+            "operating_overrides": {},
+            "notes": "Initial description",
+        },
+    )
+    assert created.status_code == 201, created.text
+    scenario_id = created.json()["id"]
+    assert created.json()["validation_report"]["completeness"] == "incomplete"
+    assert created.json()["input_snapshot"]["notes"] == "Initial description"
+    listed = client.get(f"/api/process/projects/{owner_project}/scenarios")
+    assert listed.status_code == 200
+    assert [scenario["id"] for scenario in listed.json()] == [scenario_id]
+
+    safe_draft = client.post(
+        f"/api/process/projects/{owner_project}/scenarios",
+        headers={"X-CSRF-Token": owner_csrf},
+        json={
+            "name": "Safe to delete",
+            "industry_code": "other_custom",
+            "technology_code": BUILTIN_TECHNOLOGY,
+        },
+    )
+    assert safe_draft.status_code == 201
+    safe_delete = client.delete(
+        f"/api/process/projects/{owner_project}/scenarios/{safe_draft.json()['id']}",
+        headers={"X-CSRF-Token": owner_csrf},
+    )
+    assert safe_delete.status_code == 204
+
+    updated = client.patch(
+        f"/api/process/projects/{owner_project}/scenarios/{scenario_id}",
+        headers={"X-CSRF-Token": owner_csrf},
+        json={"name": "Revised draft", "notes": "Updated description"},
+    )
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["name"] == "Revised draft"
+    assert updated.json()["input_snapshot"]["notes"] == "Updated description"
+
+    cleared = client.patch(
+        f"/api/process/projects/{owner_project}/scenarios/{scenario_id}",
+        headers={"X-CSRF-Token": owner_csrf},
+        json={"name": "Revised draft", "notes": None},
+    )
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json()["input_snapshot"]["notes"] is None
+
+    duplicate = client.post(
+        f"/api/process/projects/{owner_project}/scenarios/{scenario_id}/duplicate",
+        headers={"X-CSRF-Token": owner_csrf},
+    )
+    assert duplicate.status_code == 201, duplicate.text
+    assert duplicate.json()["name"] == "Revised draft - Copy"
+    assert duplicate.json()["input_snapshot"]["notes"] is None
+
+    owner_id = UUID(client.get("/api/auth/me").json()["id"])
+    with session_factory() as session:
+        session.add(
+            CalculationRun(
+                project_id=UUID(owner_project),
+                owner_id=owner_id,
+                scenario_id=UUID(scenario_id),
+                calculation_type="process_basis",
+                status="blocked",
+                calculation_version="test-v1",
+                input_hash="a" * 64,
+                input_snapshot={},
+                method={},
+                assumptions=[],
+                sources=[],
+                warnings=[],
+                missing_inputs=[],
+                results={},
+            )
+        )
+        session.commit()
+
+    unsafe_delete = client.delete(
+        f"/api/process/projects/{owner_project}/scenarios/{scenario_id}",
+        headers={"X-CSRF-Token": owner_csrf},
+    )
+    assert unsafe_delete.status_code == 409
+    assert client.get(
+        f"/api/process/projects/{owner_project}/scenarios/{scenario_id}"
+    ).status_code == 200
+
+    other_csrf = _register(client, "scenario-other@example.com")
+    other_project = _create_project(client, other_csrf, "Other scenario project")
+    foreign_path = (
+        f"/api/process/projects/{other_project}/scenarios/{scenario_id}"
+    )
+    assert client.get(foreign_path).status_code == 404
+    assert client.delete(
+        foreign_path,
+        headers={"X-CSRF-Token": other_csrf},
+    ).status_code == 404
+
+
+def test_master_prompt_3_calculation_runs_remain_owner_scoped_and_blocked_when_insufficient(process_context):
+    client, _, _ = process_context
+    csrf = _register(client, "master3-owner@example.com")
+    project_id = _create_project(client, csrf, "Master Prompt 3 project")
+    stream = client.post(
+        f"/api/process/projects/{project_id}/gas-streams",
+        headers={"X-CSRF-Token": csrf},
+        json={
+            "industry_code": "steel",
+            "source_id": None,
+            "name": "Synthetic MP3 stream",
+            "composition_basis": "dry",
+            "components": [
+                {"component_code": "co2", "value": "0.20", "unit": "kg/kg",
+                 "data_classification": "user_input", "verification_status": "user_supplied"},
+                {"component_code": "n2", "value": "80", "unit": "wt%",
+                 "data_classification": "user_input", "verification_status": "user_supplied"},
+            ],
+            "conditions": {
+                "gas_flow_rate": {"value": "3600", "unit": "kg/h",
+                                  "data_classification": "user_input",
+                                  "verification_status": "user_supplied"},
+            },
+            "data_classification": "user_input",
+            "verification_status": "user_supplied",
+        },
+    )
+    assert stream.status_code == 201
+    scenario = client.post(
+        f"/api/process/projects/{project_id}/scenarios",
+        headers={"X-CSRF-Token": csrf},
+        json={
+            "name": "Synthetic MP3 scenario",
+            "industry_code": "steel",
+            "source_id": None,
+            "gas_stream_id": stream.json()["id"],
+            "literature_case_id": None,
+            "technology_code": BUILTIN_TECHNOLOGY,
+            "configuration_id": None,
+            "material_id": None,
+            "operating_overrides": {},
+            "notes": "Software test only.",
+        },
+    )
+    assert scenario.status_code == 201
+    run = client.post(
+        f"/api/process/projects/{project_id}/scenarios/{scenario.json()['id']}/calculations",
+        headers={"X-CSRF-Token": csrf},
+        json={
+            "calculation_type": "capture_optimization",
+            "analysis_inputs": {"objective": "not validated"},
+        },
+    )
+    assert run.status_code == 201
+    assert run.json()["status"] == "blocked"
+    assert "optimization.validated_process_model" in run.json()["missing_inputs"]
+
+    comparison = client.post(
+        f"/api/process/projects/{project_id}/scenarios/compare",
+        headers={"X-CSRF-Token": csrf},
+        json={"scenario_ids": [scenario.json()["id"]]},
+    )
+    assert comparison.status_code == 200
+    assert comparison.json()["ranking"] == []
+    assert "No optimal" in " ".join(comparison.json()["limitations"])
+
+    for export_format in ("csv", "xlsx", "pdf"):
+        exported = client.get(
+            f"/api/reports/projects/{project_id}/scenarios/{scenario.json()['id']}/export",
+            params={"format": export_format},
+        )
+        assert exported.status_code == 200, exported.text
+        assert len(exported.content) > 100
+        if export_format == "pdf":
+            assert exported.content.startswith(b"%PDF")
+
+
+def test_acquisition_template_import_preserves_evidence_and_starts_unverified(process_context):
+    client, _, _ = process_context
+    csrf = _register(client, "acquisition-import@example.com")
+    project_id = _create_project(client, csrf, "Acquisition import test")
+    csv_text = (
+        Path(__file__).resolve().parents[2]
+        / "templates"
+        / "sorbent_properties.csv"
+    ).read_text(encoding="utf-8-sig")
+    response = client.post(
+        f"/api/process/projects/{project_id}/acquisition/import",
+        headers={"X-CSRF-Token": csrf},
+        json={
+            "template_name": "sorbent_properties.csv",
+            "csv_text": csv_text,
+        },
+    )
+    assert response.status_code == 201, response.text
+    payload = response.json()
+    assert payload["template_name"] == "sorbent_properties.csv"
+    assert payload["validated_row_count"] == 5
+    assert payload["imported_record_count"] == 3
+
+    cases = client.get(
+        f"/api/process/projects/{project_id}/reference-cases",
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert cases.status_code == 200
+    assert len(cases.json()) == 3
+    for case in cases.json():
+        assert case["verification_status"] == "unverified"
+        assert case["experimental_conditions"]["acquisition_verification_status"] == "Verified"
+
+
+def test_acquisition_import_rejects_malformed_csv_and_does_not_import_economic_values(process_context):
+    client, _, _ = process_context
+    csrf = _register(client, "acquisition-validation@example.com")
+    project_id = _create_project(client, csrf, "Acquisition validation project")
+
+    malformed = client.post(
+        f"/api/process/projects/{project_id}/acquisition/import",
+        headers={"X-CSRF-Token": csrf},
+        json={
+            "template_name": "sorbent_properties.csv",
+            "csv_text": "wrong,header\nvalue,extra",
+        },
+    )
+    assert malformed.status_code == 422
+
+    economic_csv = (
+        Path(__file__).resolve().parents[2]
+        / "templates"
+        / "economic_inputs.csv"
+    ).read_text(encoding="utf-8-sig")
+    economics = client.post(
+        f"/api/process/projects/{project_id}/acquisition/import",
+        headers={"X-CSRF-Token": csrf},
+        json={
+            "template_name": "economic_inputs.csv",
+            "csv_text": economic_csv,
+        },
+    )
+    assert economics.status_code == 201
+    assert economics.json()["imported_record_count"] == 0
+    assert "Economic" in economics.json()["unimported_reason"]
+
+
+def test_optimization_api_requires_reviewer_and_trusted_basis(process_context):
+    client, session_factory, _ = process_context
+    csrf = _register(client, "optimization-normal@example.com")
+    project_id = _create_project(client, csrf, "Optimization authorization test")
+    scenario = client.post(
+        f"/api/process/projects/{project_id}/scenarios",
+        headers={"X-CSRF-Token": csrf},
+        json={
+            "name": "Optimization scenario",
+            "industry_code": "cement",
+            "technology_code": BUILTIN_TECHNOLOGY,
+        },
+    )
+    assert scenario.status_code == 201
+    request = {
+        "scenario_id": scenario.json()["id"],
+        "objective": "maximize_co2_capture",
+        "decision_variables": {
+            "co2_capture_fraction": {"lower": 0.1, "upper": 0.9, "initial": 0.25},
+        },
+        "constraints": [],
+        "scientific_approval": {"validated_process_model": True},
+    }
+    normal = client.post(
+        f"/api/mp8/projects/{project_id}/optimizations",
+        headers={"X-CSRF-Token": csrf},
+        json=request,
+    )
+    assert normal.status_code == 403
+
+    email = "optimization-reviewer@example.com"
+    reviewer_csrf = _register(client, email)
+    reviewer_project = _create_project(client, reviewer_csrf, "Reviewer optimization project")
+    reviewer_scenario = client.post(
+        f"/api/process/projects/{reviewer_project}/scenarios",
+        headers={"X-CSRF-Token": reviewer_csrf},
+        json={
+            "name": "Reviewer optimization scenario",
+            "industry_code": "cement",
+            "technology_code": BUILTIN_TECHNOLOGY,
+        },
+    )
+    assert reviewer_scenario.status_code == 201
+    owner_id = UUID(client.get("/api/auth/me").json()["id"])
+    with session_factory() as session:
+        reviewer = session.scalar(select(User).where(User.id == owner_id))
+        reviewer.is_scientific_reviewer = True
+        session.commit()
+
+    blocked = client.post(
+        f"/api/mp8/projects/{reviewer_project}/optimizations",
+        headers={"X-CSRF-Token": reviewer_csrf},
+        json={
+            **request,
+            "scenario_id": reviewer_scenario.json()["id"],
+        },
+    )
+    assert blocked.status_code == 201
+    assert blocked.json()["status"] == "blocked"
+    assert "trusted_scientific_approval" in blocked.json()["missing_inputs"]
+
+
+def test_visualization_snapshot_is_owned_and_persisted_only(process_context):
+    client, _, _ = process_context
+    owner_csrf = _register(client, "visualization-owner@example.com")
+    project_id = _create_project(client, owner_csrf, "Visualization project")
+    scenario = client.post(
+        f"/api/process/projects/{project_id}/scenarios",
+        headers={"X-CSRF-Token": owner_csrf},
+        json={
+            "name": "Visualization scenario",
+            "industry_code": "cement",
+            "technology_code": BUILTIN_TECHNOLOGY,
+        },
+    )
+    assert scenario.status_code == 201
+    scenario_id = scenario.json()["id"]
+
+    snapshot = client.get(
+        f"/api/visualization/projects/{project_id}/scenarios/{scenario_id}"
+    )
+    assert snapshot.status_code == 200
+    payload = snapshot.json()
+    assert payload["project_id"] == project_id
+    assert payload["scenario"]["id"] == scenario_id
+    assert payload["engineering"] == []
+    assert payload["adsorbents"] == []
+    assert payload["optimization"] == []
+    assert payload["tea"] == []
+    assert payload["carbon"] == []
+    assert payload["ml"]["training_runs"] == []
+
+    other_csrf = _register(client, "visualization-other@example.com")
+    other_project = _create_project(client, other_csrf, "Other visualization project")
+    assert client.get(
+        f"/api/visualization/projects/{other_project}/scenarios/{scenario_id}"
+    ).status_code == 404

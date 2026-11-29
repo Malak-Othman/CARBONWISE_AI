@@ -478,13 +478,42 @@ class ProcessScenarioCreate(StrictModel):
         return self
 
 
+class AcquisitionTemplateImport(StrictModel):
+    template_name: Literal[
+        "industrial_source_metadata.csv",
+        "flue_gas_composition.csv",
+        "sorbent_properties.csv",
+        "capture_technologies.csv",
+        "process_configurations.csv",
+        "operating_conditions.csv",
+        "energy_and_emissions.csv",
+        "economic_inputs.csv",
+    ]
+    csv_text: str = Field(min_length=1, max_length=2_000_000)
+
+
+class AcquisitionTemplateImportRead(StrictModel):
+    template_name: str
+    validated_row_count: int
+    imported_record_count: int
+    imported_record_ids: list[str]
+    unimported_reason: str | None = None
+
+
 class ProcessScenarioNameUpdate(StrictModel):
     name: str = Field(min_length=1, max_length=160)
+    notes: str | None = Field(default=None, max_length=4000)
+    operating_overrides: dict[str, MeasuredValueInput] | None = None
 
     @field_validator("name")
     @classmethod
     def normalize_name(cls, value: str) -> str:
         return _clean_required_text(value, "Scenario name")
+
+    @field_validator("notes")
+    @classmethod
+    def normalize_notes(cls, value: str | None) -> str | None:
+        return value.strip() or None if value is not None else None
 
 
 class ProcessScenarioRead(StrictModel):

@@ -382,3 +382,88 @@ class PredictionRequest(StrictModel):
 class PredictionUnavailableRead(StrictModel):
     status: Literal["unavailable"]
     reason: str
+
+
+class PredictionAvailableRead(StrictModel):
+    status: Literal["available"]
+    model_status: Literal["exploratory"]
+    model_name: str
+    model_version: str
+    predicted_co2_capacity_mmol_g: float
+    output_unit: Literal["mmol/g"]
+    applicability: dict[str, Any]
+    limitations: list[str]
+
+
+class MLDatasetApprovalRead(StrictModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: UUID
+    project_id: UUID
+    dataset_identifier: str
+    dataset_sha256: str
+    status: Literal["not_requested", "pending_review", "approved", "rejected"]
+    target_definition: dict[str, Any]
+    feature_manifest: dict[str, Any]
+    source_verification: dict[str, Any]
+    unresolved_evidence: list[str]
+    review_note: str | None
+    reviewer_user_id: UUID | None
+    reviewed_at: datetime | None
+    created_at: datetime
+
+
+class MLDatasetApprovalRequest(StrictModel):
+    dataset_sha256: str = Field(min_length=64, max_length=64)
+    target_definition: dict[str, Any]
+    feature_manifest: dict[str, Any]
+    source_verification: dict[str, Any]
+    unresolved_evidence: list[str] = Field(default_factory=list, max_length=100)
+
+    @field_validator("dataset_sha256")
+    @classmethod
+    def validate_sha256(cls, value: str) -> str:
+        if re.fullmatch(r"[0-9a-fA-F]{64}", value) is None:
+            raise ValueError("Dataset SHA-256 must contain exactly 64 hexadecimal characters.")
+        return value.lower()
+
+
+class MLDatasetReviewRequest(StrictModel):
+    decision: Literal["approve", "reject"]
+    note: str = Field(min_length=1, max_length=2000)
+
+
+class MLTrainingRunRead(StrictModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: UUID
+    project_id: UUID
+    dataset_identifier: str
+    dataset_sha256: str
+    status: Literal["blocked", "completed", "failed"]
+    approval_gate: str
+    cohort_fingerprint: str
+    feature_manifest: dict[str, Any]
+    configuration: dict[str, Any]
+    fold_metrics: dict[str, Any]
+    summary_metrics: dict[str, Any]
+    baseline_comparison: dict[str, Any]
+    explainability: dict[str, Any]
+    applicability_domain: dict[str, Any]
+    reproducibility: dict[str, Any]
+    limitations: list[str]
+    input_hash: str
+    created_at: datetime
+
+
+class MLTrainingRequest(StrictModel):
+    dataset_identifier: Literal["data/processed/modeling_dataset.csv"]
+    dataset_sha256: str = Field(min_length=64, max_length=64)
+    features: list[str] = Field(default_factory=list, max_length=100)
+    random_seed: int = Field(default=42, ge=0, le=2147483647)
+    folds: int | None = Field(default=None, ge=2, le=10)
+
+    @field_validator("dataset_sha256")
+    @classmethod
+    def validate_training_sha256(cls, value: str) -> str:
+        if re.fullmatch(r"[0-9a-fA-F]{64}", value) is None:
+            raise ValueError("Dataset SHA-256 must contain exactly 64 hexadecimal characters.")
+        return value.lower()
