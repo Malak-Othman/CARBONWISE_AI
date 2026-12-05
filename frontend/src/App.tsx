@@ -25,12 +25,15 @@ import {
   registerAccount,
   subscribeToSessionExpired,
   updateProject,
+  getPilotAssessment,
+  runPilotAssessment,
   type CaptureTechnology,
   type Industry,
   type IndustryCode,
   type ProcessScenario,
   type Project,
   type User,
+  type CCUSPilotRun,
 } from "./api";
 import DatasetExplorer from "./DatasetExplorer";
 import MaterialLab from "./MaterialLab";
@@ -40,8 +43,15 @@ import ReportsCenter from "./ReportsCenter";
 import ScenarioComparison from "./ScenarioComparison";
 import ScientificWorkspace from "./ScientificWorkspace";
 import ScientificFoundation from "./ScientificFoundation";
-import AIOptimizationWorkspace from "./AIOptimizationWorkspace";
 import Phase3Workspace from "./Phase3Workspace";
+import PilotPlantWorkspace from "./PilotPlantWorkspace";
+import EngineeringCommandCenter from "./EngineeringCommandCenter";
+import PresentationDemo from "./PresentationDemo";
+import type { PresentationPage } from "./presentationDemoData";
+import {
+  TechnologyDiscoveryPage,
+  EquipmentExplorerPage,
+} from "./EngineeringWorkspacePages";
 
 type PageId =
   | "overview"
@@ -49,14 +59,16 @@ type PageId =
   | "dataset"
   | "materials"
   | "process"
+  | "pilot"
+  | "technology"
+  | "equipment"
   | "foundation"
   | "optimizer"
   | "impact"
   | "investment"
   | "scenarios"
   | "reports"
-  | "visualization"
-  | "ai";
+  | "visualization";
 
 type IconName =
   | "overview"
@@ -64,13 +76,14 @@ type IconName =
   | "dataset"
   | "materials"
   | "process"
+  | "technology"
+  | "equipment"
   | "optimizer"
   | "impact"
   | "investment"
   | "scenarios"
   | "reports"
   | "visualization"
-  | "ai"
   | "chevron"
   | "menu"
   | "close"
@@ -91,32 +104,36 @@ const navigation: NavItem[] = [
   { id: "overview", label: "Overview", icon: "overview" },
   { id: "projects", label: "My Projects", icon: "projects" },
   { id: "dataset", label: "Dataset Explorer", icon: "dataset" },
-  { id: "materials", label: "AI Material Lab", icon: "materials" },
+  { id: "technology", label: "Technology Discovery", icon: "layers" },
+  { id: "materials", label: "Material Selection", icon: "materials" },
+  { id: "foundation", label: "Engineering Basis", icon: "beaker" },
   { id: "process", label: "Process Designer", icon: "process" },
-  { id: "foundation", label: "Scientific Foundation", icon: "beaker" },
-  { id: "ai", label: "AI & Optimization", icon: "ai" },
+  { id: "equipment", label: "Equipment Explorer", icon: "layers" },
+  { id: "pilot", label: "Pilot Plant", icon: "beaker" },
   { id: "optimizer", label: "Capture Optimizer", icon: "optimizer" },
   { id: "impact", label: "Carbon Impact", icon: "impact" },
   { id: "investment", label: "Investment Center", icon: "investment" },
   { id: "scenarios", label: "Scenario Comparison", icon: "scenarios" },
   { id: "reports", label: "Reports Center", icon: "reports" },
-  { id: "visualization", label: "Scientific Visualizations", icon: "visualization" },
+  { id: "visualization", label: "Plant 3D", icon: "visualization" },
 ];
 
 const descriptions: Record<PageId, string> = {
   overview: "A considered starting point for your carbon capture research.",
   projects: "Create and organize account-owned project workspaces.",
   dataset: "Upload and inspect project-owned CSV and Excel files.",
-  materials: "Enter and compare traceable material properties; predictive models remain unavailable.",
+  technology: "Compare capture technologies against project conditions and evidence.",
+  materials: "Compare qualified and candidate capture materials.",
   process: "Shape adsorption process configurations and operating assumptions.",
-  foundation: "Manage traceable scientific evidence, a versioned design basis, data gaps, and preliminary calculations.",
-  ai: "Govern predictive models, screen adsorbents, compare optimization and uncertainty results, and assemble traceable decisions.",
+  equipment: "Inspect persisted equipment tags, duties, dimensions, and sizing status.",
+  pilot: "Scale the selected industrial scenario to a preliminary pilot basis.",
+  foundation: "Versioned engineering basis, provenance, assumptions, and data gaps.",
   optimizer: "Compare operating choices when calculation services are connected.",
   impact: "Assess environmental boundaries and impact assumptions.",
   investment: "Structure economic inputs and investment scenarios.",
   scenarios: "Compare reviewed scenarios side by side.",
   reports: "Find and export project reports when reporting is connected.",
-  visualization: "Explore molecular, chemical, graph, process, and presentation visualizations.",
+  visualization: "Explore the project-specific industrial plant and equipment in 3D.",
 };
 
 const placeholderDetails: Record<PageId, { title: string; detail: string }> = {
@@ -127,25 +144,33 @@ const placeholderDetails: Record<PageId, { title: string; detail: string }> = {
     detail:
       "Upload and inspect project-owned CSV and Excel files. No scientific verification or calculations are performed.",
   },
+  technology: {
+    title: "Technology Discovery",
+    detail: "Project-specific technology comparison and evidence status.",
+  },
+  equipment: {
+    title: "Equipment Explorer",
+    detail: "Persisted process equipment records, sizing status, duty, power, and dimensions.",
+  },
   materials: {
-    title: "AI Material Lab is a placeholder",
+    title: "Material Lab",
     detail:
-      "No model service or material prediction workflow is connected. No predictions are shown.",
+      "Material properties are entered as explicit source-labelled inputs; no prediction service is used.",
   },
   process: {
     title: "Process Designer",
     detail:
       "Manage project-owned process inputs and compare scenario snapshots. Process calculations are not enabled.",
   },
+  pilot: {
+    title: "Pilot Plant",
+    detail:
+      "Project-specific preliminary scale-down and scale-up comparison.",
+  },
   foundation: {
     title: "Scientific Foundation",
     detail:
       "Traceable registry, evidence review, versioned design basis, and explicit data gaps.",
-  },
-  ai: {
-    title: "AI & Optimization",
-    detail:
-      "Scientific-model governance and project-owned decision support with explicit blocked and missing-data states.",
   },
   optimizer: {
     title: "Capture Optimizer",
@@ -234,6 +259,18 @@ function Icon({
         <path d="m16 11 2 2 2-2" />
       </>
     ),
+    technology: (
+      <>
+        <circle cx="12" cy="12" r="8" />
+        <path d="m8 12 3 3 5-6" />
+      </>
+    ),
+    equipment: (
+      <>
+        <rect x="4" y="5" width="16" height="14" rx="2" />
+        <path d="M8 5V3h8v2M8 19v2h8v-2M9 9h6M9 13h6" />
+      </>
+    ),
     optimizer: (
       <>
         <path d="M4 19V5M4 19h16" />
@@ -272,14 +309,6 @@ function Icon({
         <circle cx="12" cy="12" r="3" />
         <path d="M12 3v6M12 15v6M3 12h6M15 12h6" />
         <circle cx="12" cy="12" r="8" strokeDasharray="3 3" />
-      </>
-    ),
-    ai: (
-      <>
-        <circle cx="8" cy="8" r="2.5" />
-        <circle cx="16" cy="8" r="2.5" />
-        <circle cx="12" cy="16" r="2.5" />
-        <path d="M10.2 9.5l1.1 4M13.8 9.5l-1.1 4M10.5 8h3" />
       </>
     ),
     chevron: <path d="m9 18 6-6-6-6" />,
@@ -339,7 +368,6 @@ function Brand({ compact = false }: { compact?: boolean }) {
       </div>
       <div className="brand__wordmark">
         <span className="brand__name">CARBONWISE</span>
-        <span className="brand__ai">AI</span>
         {!compact && <span className="brand__descriptor">RESEARCH WORKSPACE</span>}
       </div>
     </div>
@@ -795,6 +823,8 @@ function ProjectScenarioManager({
 
 function App() {
   const [activePage, setActivePage] = useState<PageId>("overview");
+  const [demoMode, setDemoMode] = useState(true);
+  const [demoSession, setDemoSession] = useState(true);
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [user, setUser] = useState<User | null>(null);
@@ -805,6 +835,7 @@ function App() {
   const [processProjectId, setProcessProjectId] = useState<string | null>(null);
   const [scientificProjectId, setScientificProjectId] = useState<string | null>(null);
   const [master3ProjectId, setMaster3ProjectId] = useState<string | null>(null);
+  const [pilotProjectId, setPilotProjectId] = useState<string | null>(null);
   const [reportsProjectId, setReportsProjectId] = useState<string | null>(null);
   const [activeScenarioByProject, setActiveScenarioByProject] = useState<
     Record<string, string>
@@ -818,6 +849,8 @@ function App() {
   const [projectError, setProjectError] = useState<string | null>(null);
   const currentPage = navigation.find((item) => item.id === activePage)!;
   const activeProject = projects.find((project) => project.id === activeProjectId) ?? null;
+  const dashboardProjectId =
+    master3ProjectId ?? activeProjectId ?? processProjectId ?? projects[0]?.id ?? null;
   const hasUnsavedInputs = dirtyInputSources.size > 0;
 
   const reportUnsavedInputs = useCallback((source: string, dirty: boolean) => {
@@ -845,6 +878,8 @@ function App() {
     () =>
       subscribeToSessionExpired(() => {
         setUser(null);
+        setDemoSession(true);
+        setDemoMode(true);
         setProjects([]);
         setActiveProjectId(null);
         setDatasetProjectId(null);
@@ -871,6 +906,7 @@ function App() {
         const currentUser = await getCurrentUser();
         if (!active) return;
         setUser(currentUser);
+        setDemoMode(false);
       } catch (error) {
         if (!active) return;
         if (error instanceof ApiError && error.status === 401) {
@@ -889,6 +925,18 @@ function App() {
         const accountProjects = await listProjects();
         if (active) {
           setProjects(accountProjects);
+          const masterProject = accountProjects.find((project) =>
+            project.description?.includes("CARBONWISE_MASTER_ENGINEERING_DATABASE"),
+          );
+          if (masterProject) {
+            setActiveProjectId(masterProject.id);
+            setDatasetProjectId(masterProject.id);
+            setMaterialProjectId(masterProject.id);
+            setProcessProjectId(masterProject.id);
+            setScientificProjectId(masterProject.id);
+            setMaster3ProjectId(masterProject.id);
+            setReportsProjectId(masterProject.id);
+          }
           setProjectError(null);
         }
       } catch (error) {
@@ -942,7 +990,6 @@ function App() {
         case "reports":
           currentPageProjectId = reportsProjectId;
           break;
-        case "ai":
         case "impact":
         case "optimizer":
         case "investment":
@@ -972,7 +1019,7 @@ function App() {
         currentPageProjectId ?? scientificProjectId ?? projects[0]?.id ?? null,
       );
     }
-    if (["ai", "impact", "optimizer", "investment", "scenarios", "visualization"].includes(page)) {
+    if (["impact", "optimizer", "investment", "scenarios", "visualization"].includes(page)) {
       setMaster3ProjectId(
         currentPageProjectId ?? master3ProjectId ?? projects[0]?.id ?? null,
       );
@@ -1000,6 +1047,8 @@ function App() {
       }
       const session = await loginAccount(email, password);
       setUser(session.user);
+      setDemoMode(false);
+      setDemoSession(true);
       setActivePage("overview");
       setActiveProjectId(null);
       setDatasetProjectId(null);
@@ -1012,7 +1061,20 @@ function App() {
       setDirtyInputSources(new Set());
       try {
         setProjectLoading(true);
-        setProjects(await listProjects());
+        const accountProjects = await listProjects();
+        setProjects(accountProjects);
+        const masterProject = accountProjects.find((project) =>
+          project.description?.includes("CARBONWISE_MASTER_ENGINEERING_DATABASE"),
+        );
+        if (masterProject) {
+          setActiveProjectId(masterProject.id);
+          setDatasetProjectId(masterProject.id);
+          setMaterialProjectId(masterProject.id);
+          setProcessProjectId(masterProject.id);
+          setScientificProjectId(masterProject.id);
+          setMaster3ProjectId(masterProject.id);
+          setReportsProjectId(masterProject.id);
+        }
         setProjectError(null);
       } catch (error) {
         if (error instanceof ApiError && error.status === 401) {
@@ -1043,6 +1105,8 @@ function App() {
     try {
       await logoutAccount();
       setUser(null);
+      setDemoSession(true);
+      setDemoMode(true);
       setProjects([]);
       setActiveProjectId(null);
       setDatasetProjectId(null);
@@ -1147,7 +1211,7 @@ function App() {
     }
   }
 
-  if (!user) {
+  if (!user && !demoSession) {
     return (
       <AuthScreen
         loading={authLoading}
@@ -1180,7 +1244,7 @@ function App() {
             className="brand-button"
             type="button"
             onClick={() => navigateTo("overview")}
-            aria-label="CARBONWISE AI overview"
+            aria-label="CARBONWISE overview"
           >
             <Brand compact={collapsed} />
           </button>
@@ -1285,11 +1349,17 @@ function App() {
             <span className="topbar__divider" />
             <div className="connection-state">
               <span className="connection-state__dot" />
-              <span>{user.email}</span>
+              <span>{user?.email ?? "Local presentation demo"}</span>
             </div>
-            <button className="button button--quiet topbar__logout" type="button" onClick={() => void handleLogout()}>
-              Sign out
-            </button>
+            {user ? (
+              <button className="button button--quiet topbar__logout" type="button" onClick={() => void handleLogout()}>
+                Sign out
+              </button>
+            ) : (
+              <button className="button button--quiet topbar__logout" type="button" onClick={() => { setDemoSession(false); setAuthError(null); }}>
+                Sign in
+              </button>
+            )}
           </div>
         </header>
 
@@ -1309,7 +1379,9 @@ function App() {
             </div>
             <div className="page-heading__meta">
               <span className="preview-badge">
-                {activePage === "dataset"
+                {demoMode
+                  ? "PRESENTATION DEMO"
+                  : activePage === "dataset"
                   ? "DATASET API"
                   : activePage === "materials"
                     ? "MATERIAL API"
@@ -1319,6 +1391,21 @@ function App() {
                         ? "SCIENTIFIC API"
                     : "PROJECT API"}
               </span>
+              <button
+                className="demo-mode-toggle"
+                type="button"
+                aria-pressed={demoMode}
+                onClick={() => {
+                  if (demoMode && !user) {
+                    setDemoSession(false);
+                    setAuthError(null);
+                    return;
+                  }
+                  setDemoMode((current) => !current);
+                }}
+              >
+                {demoMode ? (user ? "Open engineering workspace" : "Sign in for engineering workspace") : "Return to demo view"}
+              </button>
             </div>
           </div>
           {projectError && (
@@ -1327,7 +1414,12 @@ function App() {
             </div>
           )}
 
-          {activePage === "dataset" ? (
+          {demoMode ? (
+            <PresentationDemo
+              page={activePage as PresentationPage}
+              onNavigate={(page) => navigateTo(page as PageId)}
+            />
+          ) : activePage === "dataset" ? (
             <DatasetExplorer
               projects={projects}
               selectedProjectId={datasetProjectId}
@@ -1342,9 +1434,11 @@ function App() {
               onSelectProject={setMaterialProjectId}
               onUnsavedChangesChange={reportUnsavedInputs}
               onNavigateToProjects={() => navigateTo("projects")}
+              isScientificReviewer={user?.is_scientific_reviewer ?? false}
             />
           ) : activePage === "process" ? (
             <ProcessDesigner
+              key={processProjectId ?? "unselected"}
               projects={projects}
               selectedProjectId={processProjectId}
               onSelectProject={setProcessProjectId}
@@ -1356,7 +1450,19 @@ function App() {
               onNavigateToProjects={() => navigateTo("projects")}
               onNavigateToDataset={() => navigateTo("dataset")}
               onNavigateToMaterials={() => navigateTo("materials")}
-              isScientificReviewer={user.is_scientific_reviewer}
+              isScientificReviewer={user?.is_scientific_reviewer ?? false}
+            />
+          ) : activePage === "technology" ? (
+            <TechnologyDiscoveryPage
+              projects={projects}
+              selectedProjectId={master3ProjectId ?? processProjectId ?? projects[0]?.id ?? null}
+              onSelectProject={setMaster3ProjectId}
+            />
+          ) : activePage === "equipment" ? (
+            <EquipmentExplorerPage
+              projects={projects}
+              selectedProjectId={master3ProjectId ?? processProjectId ?? projects[0]?.id ?? null}
+              onSelectProject={setMaster3ProjectId}
             />
           ) : activePage === "foundation" ? (
             <ScientificFoundation
@@ -1370,16 +1476,13 @@ function App() {
               }
               onSelectActiveScenario={selectActiveScenario}
               onUnsavedChangesChange={reportUnsavedInputs}
-              isScientificReviewer={user.is_scientific_reviewer}
+              isScientificReviewer={user?.is_scientific_reviewer ?? false}
             />
-          ) : activePage === "ai" ? (
-            <AIOptimizationWorkspace
+          ) : activePage === "pilot" ? (
+            <PilotPlantWorkspace
               projects={projects}
-              selectedProjectId={master3ProjectId}
-              onSelectProject={setMaster3ProjectId}
-              activeScenarioId={
-                master3ProjectId ? activeScenarioByProject[master3ProjectId] ?? null : null
-              }
+              selectedProjectId={pilotProjectId ?? master3ProjectId ?? processProjectId ?? projects[0]?.id ?? null}
+              onSelectProject={setPilotProjectId}
             />
           ) : activePage === "impact" ? (
             <Phase3Workspace
@@ -1407,12 +1510,21 @@ function App() {
               projects={projects}
               selectedProjectId={master3ProjectId}
               onSelectProject={setMaster3ProjectId}
+              activeScenarioId={
+                master3ProjectId
+                  ? activeScenarioByProject[master3ProjectId] ?? null
+                  : null
+              }
             />
                   ) : activePage === "reports" ? (
                     <ReportsCenter
                       projects={projects}
                       selectedProjectId={reportsProjectId}
                       onSelectProject={setReportsProjectId}
+                              activeScenarioId={
+                                reportsProjectId ? activeScenarioByProject[reportsProjectId] ?? null : null
+                              }
+                              onSelectActiveScenario={selectActiveScenario}
                     />
           ) : activePage === "visualization" ? (
             <ScientificWorkspace
@@ -1425,7 +1537,17 @@ function App() {
               onSelectActiveScenario={selectActiveScenario}
             />
           ) : activePage === "overview" ? (
-            <Overview onNavigate={navigateTo} />
+            <EngineeringCommandCenter
+              projects={projects}
+              selectedProjectId={dashboardProjectId}
+              onSelectProject={(projectId) => {
+                setMaster3ProjectId(projectId);
+                setActiveProjectId(projectId);
+              }}
+              activeScenarioId={dashboardProjectId ? activeScenarioByProject[dashboardProjectId] ?? null : null}
+              onSelectActiveScenario={selectActiveScenario}
+              onNavigate={navigateTo}
+            />
           ) : activePage === "projects" ? (
             activeProject ? (
               <ProjectWorkspace
@@ -1467,8 +1589,8 @@ function App() {
           )}
 
           <footer className="page-footer">
-            <span>CARBONWISE AI</span>
-            <span>Scientific outputs will appear only when verified services are connected.</span>
+            <span>CARBONWISE</span>
+            <span>{demoMode ? "Illustrative demo data · not verified plant measurements." : "Scientific outputs require verified project inputs and calculation runs."}</span>
           </footer>
         </main>
       </div>
@@ -1508,7 +1630,7 @@ function AuthScreen({
         <h1 id="auth-title">{registering ? "Create your account" : "Welcome back"}</h1>
         <p>
           Sign in to manage private projects and their CSV/XLSX datasets.
-          Scientific analysis and model workflows are not connected.
+          Conventional engineering calculations are used for supported process results.
         </p>
 
         {loading && (
@@ -1598,7 +1720,7 @@ function Overview({ onNavigate }: { onNavigate: (page: PageId) => void }) {
     },
     {
       icon: "beaker",
-      title: "AI Material Lab",
+      title: "Material Lab",
       description: "Enter and compare traceable material properties",
       page: "materials",
       tone: "ice",
@@ -1742,7 +1864,6 @@ function Overview({ onNavigate }: { onNavigate: (page: PageId) => void }) {
             <ReadinessItem label="Interface shell" detail="Available" state="ready" />
             <ReadinessItem label="Private project file storage" detail="Available" state="ready" />
             <ReadinessItem label="Shared research data" detail="Not connected" />
-            <ReadinessItem label="Validated model services" detail="Not connected" />
             <ReadinessItem label="Engineering calculations" detail="API-backed" state="ready" />
           </div>
           <div className="readiness-card__note">
@@ -1761,7 +1882,7 @@ function Overview({ onNavigate }: { onNavigate: (page: PageId) => void }) {
           <p>
             Project-owned CSV/XLSX files can be uploaded and inspected.
             Verified/scenario calculations are shown only from persisted,
-            owner-scoped calculation runs. Blocked ML, process, and optimization
+            owner-scoped calculation runs. Unsupported process and optimization
             outputs remain unavailable.
           </p>
         </div>
@@ -2243,7 +2364,7 @@ const projectSectionCopy: Record<
   analysis: {
     title: "No analysis results",
     detail:
-      "No calculations or model runs have been performed. Result snapshots and reproducibility records are not connected.",
+      "No engineering calculations have been performed. Result snapshots and reproducibility records are not connected.",
     summary: "Analysis services are not connected.",
   },
   reports: {

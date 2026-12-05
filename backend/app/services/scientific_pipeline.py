@@ -98,7 +98,10 @@ def _iter_csv(content: bytes) -> Iterator[SourceHeader | SourceRow]:
         raise ScientificPipelineError("The CSV source is malformed or not UTF-8.") from error
 
 
-def _iter_xlsx(content: bytes) -> Iterator[SourceHeader | SourceRow]:
+def _iter_xlsx(
+    content: bytes,
+    sheet_name: str | None = None,
+) -> Iterator[SourceHeader | SourceRow]:
     formula_book = None
     try:
         formula_book = load_workbook(
@@ -132,31 +135,57 @@ def _iter_xlsx(content: bytes) -> Iterator[SourceHeader | SourceRow]:
     try:
         if not formula_book.worksheets or not cached_book.worksheets:
             raise ScientificPipelineError("The XLSX source contains no worksheet.")
-        formula_sheet = formula_book.worksheets[0]
-        cached_sheet = cached_book.worksheets[0]
+        if sheet_name is None:
+            if len(formula_book.worksheets) > 1:
+                raise ScientificPipelineError(
+                    "Select a worksheet before processing a multi-worksheet workbook."
+                )
+            formula_sheet = formula_book.worksheets[0]
+        else:
+            formula_sheet = next(
+                (sheet for sheet in formula_book.worksheets if sheet.title == sheet_name),
+                None,
+            )
+            if formula_sheet is None:
+                raise ScientificPipelineError("The selected worksheet is not present in the workbook.")
+        cached_sheet = next(
+            (sheet for sheet in cached_book.worksheets if sheet.title == formula_sheet.title),
+            None,
+        )
+        if cached_sheet is None:
+            raise ScientificPipelineError("The selected worksheet has no matching cached-value sheet.")
         formula_rows = formula_sheet.iter_rows(values_only=False)
         cached_rows = cached_sheet.iter_rows(values_only=False)
-        try:
-            formula_header = next(formula_rows)
-            cached_header = next(cached_rows)
-        except StopIteration as error:
-            raise ScientificPipelineError("The first worksheet has no header row.") from error
-
-        header_values: list[str] = []
-        for index, cell in enumerate(formula_header):
-            cached_cell = cached_header[index] if index < len(cached_header) else None
-            value = (
-                cached_cell.value
-                if cell.data_type == "f" and cached_cell is not None
-                else cell.value
-            )
-            header_values.append("" if value is None else str(value))
-        yield SourceHeader(names=header_values, sheet_name=formula_sheet.title)
-
+        header_found = False
         for row_number, (formula_row, cached_row) in enumerate(
             zip(formula_rows, cached_rows),
-            start=2,
+            start=1,
         ):
+            if not header_found:
+                if not any(
+                    cell.value is not None and
+                    (not isinstance(cell.value, str) or cell.value.strip())
+                    for cell in formula_row
+                ):
+                    continue
+                header_values: list[str] = []
+                for index, cell in enumerate(formula_row):
+                    cached_cell = cached_row[index] if index < len(cached_row) else None
+                    value = (
+                        cached_cell.value
+                        if cell.data_type == "f" and cached_cell is not None
+                        else cell.value
+                    )
+                    header_values.append("" if value is None else str(value))
+                yield SourceHeader(names=header_values, sheet_name=formula_sheet.title)
+                header_found = True
+                continue
+            if not any(
+                cell.value is not None and
+                (not isinstance(cell.value, str) or cell.value.strip())
+                for cell in formula_row
+            ):
+                continue
             values: list[Any] = []
             for index, cell in enumerate(formula_row):
                 cached_cell = cached_row[index] if index < len(cached_row) else None
@@ -171,6 +200,8 @@ def _iter_xlsx(content: bytes) -> Iterator[SourceHeader | SourceRow]:
                 else:
                     values.append(XlsxValue(value=cell.value))
             yield SourceRow(number=row_number, values=values)
+        if not header_found:
+            raise ScientificPipelineError("The selected worksheet has no header or data rows.")
     except (KeyError, OSError, TypeError, ValueError, zipfile.BadZipFile) as error:
         if isinstance(error, ScientificPipelineError):
             raise
@@ -180,11 +211,17 @@ def _iter_xlsx(content: bytes) -> Iterator[SourceHeader | SourceRow]:
         cached_book.close()
 
 
-def _source_rows(content: bytes, file_format: str) -> Iterator[SourceHeader | SourceRow]:
+def _source_rows(
+    content: bytes,
+    file_format: str,
+    sheet_name: str | None = None,
+) -> Iterator[SourceHeader | SourceRow]:
     if file_format == "csv":
+        if sheet_name is not None:
+            raise ScientificPipelineError("CSV sources do not have worksheets.")
         yield from _iter_csv(content)
     elif file_format == "xlsx":
-        yield from _iter_xlsx(content)
+        yield from _iter_xlsx(content, sheet_name)
     else:
         raise ScientificPipelineError("Only CSV and XLSX sources can be processed.")
 
@@ -210,6 +247,21 @@ def get_processed_artifact_path(settings: Settings, artifact_filename: str) -> P
     if path.parent != root:
         raise DatasetStorageError("The processed dataset path is invalid.")
     return path
+
+
+def read_original_dataset(settings: Settings, dataset: Dataset) -> bytes:
+    original_path = _get_original_path(settings, dataset.storage_filename)
+    try:
+        if original_path.stat().st_size != dataset.file_size:
+            raise ScientificPipelineError("The original dataset size no longer matches its upload record.")
+        if dataset.file_size > MAX_DATASET_UPLOAD_BYTES:
+            raise ScientificPipelineError("The original dataset exceeds the processing size limit.")
+        content = original_path.read_bytes()
+    except OSError as error:
+        raise DatasetStorageError("The original dataset file is unavailable.") from error
+    if hashlib.sha256(content).hexdigest() != dataset.content_sha256:
+        raise ScientificPipelineError("The original dataset hash no longer matches its upload record.")
+    return content
 
 
 def _is_missing(value: Any) -> bool:
@@ -292,29 +344,38 @@ def build_processed_copy(
     settings: Settings,
     dataset: Dataset,
     mappings: list[ColumnMapping],
+    sheet_name: str | None = None,
 ) -> dict[str, Any]:
-    original_path = _get_original_path(settings, dataset.storage_filename)
-    try:
-        if original_path.stat().st_size != dataset.file_size:
-            raise ScientificPipelineError("The original dataset size no longer matches its upload record.")
-        if dataset.file_size > MAX_DATASET_UPLOAD_BYTES:
-            raise ScientificPipelineError("The original dataset exceeds the processing size limit.")
-        content = original_path.read_bytes()
-    except OSError as error:
-        raise DatasetStorageError("The original dataset file is unavailable.") from error
-    source_hash = hashlib.sha256(content).hexdigest()
-    if source_hash != dataset.content_sha256:
-        raise ScientificPipelineError("The original dataset hash no longer matches its upload record.")
+    content = read_original_dataset(settings, dataset)
+    source_hash = dataset.content_sha256
 
-    record_iterator = iter(_source_rows(content, dataset.file_format))
+    sheet_structures = (dataset.structure or {}).get("worksheets", [])
+    if dataset.file_format == "xlsx" and sheet_structures:
+        if sheet_name is None:
+            if len(sheet_structures) > 1:
+                raise ScientificPipelineError(
+                    "Select a worksheet before processing a multi-worksheet workbook."
+                )
+            selected_structure = sheet_structures[0]
+            sheet_name = selected_structure["sheet_name"]
+        else:
+            selected_structure = next(
+                (item for item in sheet_structures if item.get("sheet_name") == sheet_name),
+                None,
+            )
+            if selected_structure is None:
+                raise ScientificPipelineError("The selected worksheet is not in the uploaded workbook.")
+    else:
+        selected_structure = dataset.structure or {}
+    record_iterator = iter(_source_rows(content, dataset.file_format, sheet_name))
     try:
         header = next(record_iterator)
     except StopIteration as error:
         raise ScientificPipelineError("The source dataset contains no header row.") from error
     if not isinstance(header, SourceHeader):
         raise ScientificPipelineError("The source dataset header is invalid.")
-    if len(header.names) != dataset.column_count:
-        raise ScientificPipelineError("The source column count differs from the upload record.")
+    if len(header.names) != selected_structure.get("column_count"):
+        raise ScientificPipelineError("The source column count differs from the selected worksheet record.")
 
     for mapping in mappings:
         index = mapping.source_column_index
@@ -342,7 +403,7 @@ def build_processed_copy(
         for mapping in mappings
     }
 
-    warnings = list((dataset.structure or {}).get("warnings", []))
+    warnings = list(selected_structure.get("warnings", []))
     if not mappings:
         warnings.append("No explicit column mappings were supplied; no scientific meanings were inferred.")
     for mapping in mappings:
@@ -425,8 +486,8 @@ def build_processed_copy(
             output_file.flush()
             os.fsync(output_file.fileno())
 
-        if source_row_count != dataset.row_count:
-            raise ScientificPipelineError("The source row count differs from the upload record.")
+        if source_row_count != selected_structure.get("row_count"):
+            raise ScientificPipelineError("The source row count differs from the selected worksheet record.")
         os.replace(temporary_path, artifact_path)
     except (OSError, ScientificPipelineError):
         if temporary_path.exists():
@@ -482,10 +543,10 @@ def build_processed_copy(
                 "source_column_name": column.get("name", ""),
                 "missing_count": column.get("missing_count", 0),
             }
-            for index, column in enumerate((dataset.structure or {}).get("columns", []))
+            for index, column in enumerate(selected_structure.get("columns", []))
         ],
-        "duplicate_row_count": (dataset.structure or {}).get("duplicate_row_count", 0),
-        "columns": (dataset.structure or {}).get("columns", []),
+        "duplicate_row_count": selected_structure.get("duplicate_row_count", 0),
+        "columns": selected_structure.get("columns", []),
         "mappings": list(mapped_reports.values()),
         "unmapped_columns": unmapped_columns,
         "formula_cell_count": total_formula_cells,

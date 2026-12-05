@@ -237,8 +237,11 @@ def test_users_cannot_read_update_or_delete_each_others_projects(api_context):
         assert created.status_code == 201
         project_id = created.json()["id"]
         assert created.json()["owner_id"] == user_a_id
-        assert client_a.get("/api/projects").json()[0]["id"] == project_id
-        assert client_b.get("/api/projects").json() == []
+        client_a_projects = client_a.get("/api/projects").json()
+        assert any(project["id"] == project_id for project in client_a_projects)
+        client_b_projects = client_b.get("/api/projects").json()
+        assert len(client_b_projects) == 1
+        assert client_b_projects[0]["name"] == "CARBONWISE Master Engineering Database"
         assert client_b.get(f"/api/projects/{project_id}").status_code == 404
         assert client_b.patch(
             f"/api/projects/{project_id}",

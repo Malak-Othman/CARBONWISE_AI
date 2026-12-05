@@ -1,11 +1,13 @@
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import Response
+from pydantic import BaseModel, EmailStr
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.app.api.deps import get_current_user
+from backend.app.core.config import Settings
 from backend.app.db.session import get_session
 from backend.app.models.engineering import CalculationRun
 from backend.app.models.process_design import ProcessScenario
@@ -18,11 +20,22 @@ from backend.app.models.mp8 import (
     MP8UncertaintyRun,
 )
 from backend.app.models.phase3 import MP3CarbonRun, MP3TEARun
+from backend.app.models.process_design import CCUSPilotRun
 from backend.app.models.ml_workflow import MLDatasetApproval, MLTrainingRun
 from backend.app.services.reports import export_csv, export_pdf, export_xlsx
+from backend.app.services.report_email import (
+    ReportEmailDeliveryError,
+    ReportEmailTooLargeError,
+    send_report_email,
+)
+from backend.app.services.engineering_data_access import build_project_engineering_basis
 
 
 router = APIRouter(tags=["reports"])
+
+
+class ReportEmailRequest(BaseModel):
+    recipient_email: EmailStr
 
 
 def _owned_report_context(
@@ -108,6 +121,15 @@ def _extended_report_context(
             )
         )
     )
+    pilot = list(
+        session.scalars(
+            select(CCUSPilotRun).where(
+                CCUSPilotRun.project_id == project_id,
+                CCUSPilotRun.owner_id == owner_id,
+                CCUSPilotRun.scenario_id == scenario_id,
+            ).order_by(CCUSPilotRun.created_at.desc())
+        )
+    )
     ml_approvals = list(
         session.scalars(
             select(MLDatasetApproval).where(
@@ -133,6 +155,9 @@ def _extended_report_context(
         )
     )
     return {
+        "project_engineering_basis": build_project_engineering_basis(
+            session, project_id, owner_id
+        ),
         "adsorbents": [
             {
                 "id": str(row.id),
@@ -199,6 +224,20 @@ def _extended_report_context(
                 "created_at": row.created_at.isoformat(),
             }
             for row in carbon
+        ],
+        "pilot": [
+            {
+                "id": str(row.id),
+                "status": row.status,
+                "input_hash": row.input_hash,
+                "input_snapshot": row.input_snapshot,
+                "results": row.results,
+                "assumptions": row.assumptions,
+                "warnings": row.warnings,
+                "missing_inputs": row.missing_inputs,
+                "created_at": row.created_at.isoformat(),
+            }
+            for row in pilot
         ],
         "ml": {
             "dataset_approvals": [
@@ -275,3 +314,60 @@ def export_report(
         media_type=media_type,
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+@router.post(
+    "/reports/projects/{project_id}/scenarios/{scenario_id}/email",
+)
+def email_report(
+    project_id: UUID,
+    scenario_id: UUID,
+    payload: ReportEmailRequest,
+    request: Request,
+    session: Session = Depends(get_session),
+    user: User = Depends(get_current_user),
+) -> dict[str, str]:
+    project, scenario, runs = _owned_report_context(
+        session, project_id, scenario_id, user.id
+    )
+    recipient = str(payload.recipient_email)
+    if recipient.lower() not in {
+        "delivered@resend.dev",
+        "bounced@resend.dev",
+        "complained@resend.dev",
+        "suppressed@resend.dev",
+    }:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Resend Test Mode only accepts its documented test inboxes, such as delivered@resend.dev.",
+        )
+
+    settings: Settings = request.app.state.settings
+    if settings.resend_api_key is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Report email is not configured. Set RESEND_API_KEY in the backend environment.",
+        )
+
+    extended = _extended_report_context(
+        session, project_id, scenario_id, user.id
+    )
+    try:
+        send_report_email(
+            api_key=settings.resend_api_key.get_secret_value(),
+            recipient=recipient,
+            subject=f"CARBONWISE report: {project.name} - {scenario.name}",
+            pdf_content=export_pdf(project, scenario, runs, extended=extended),
+            xlsx_content=export_xlsx(project, scenario, runs, extended=extended),
+        )
+    except ReportEmailTooLargeError as error:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail=str(error),
+        ) from error
+    except ReportEmailDeliveryError as error:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=str(error),
+        ) from error
+    return {"message": f"Reports sent to {recipient}."}

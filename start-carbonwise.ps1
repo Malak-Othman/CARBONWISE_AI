@@ -11,7 +11,143 @@ function Fail([string]$Message) {
     exit 1
 }
 
+function Get-PortListenerDetails([int]$Port) {
+    $listeners = @(Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue)
+    if ($listeners.Count -eq 0) {
+        return $null
+    }
+
+    $details = foreach ($listener in ($listeners | Sort-Object OwningProcess -Unique)) {
+        $process = Get-CimInstance Win32_Process -Filter "ProcessId=$($listener.OwningProcess)" -ErrorAction SilentlyContinue
+        if ($process) {
+            "PID {0} ({1}): {2}" -f $process.ProcessId, $process.Name, $process.CommandLine
+        } else {
+            "PID {0} is listening on {1}:{2}" -f $listener.OwningProcess, $listener.LocalAddress, $Port
+        }
+    }
+    return ($details -join "`n")
+}
+
+function Assert-PortAvailable([int]$Port, [string]$Service) {
+    $listeners = Get-PortListenerDetails $Port
+    if ($listeners) {
+        throw "$Service cannot start because 127.0.0.1:$Port is already in use:`n$listeners"
+    }
+
+    $probe = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Parse("127.0.0.1"), $Port)
+    $probe.Server.ExclusiveAddressUse = $true
+    try {
+        $probe.Start()
+    } catch [System.Net.Sockets.SocketException] {
+        $listeners = Get-PortListenerDetails $Port
+        if (-not $listeners) {
+            $listeners = $_.Exception.Message
+        }
+        throw "$Service cannot start because 127.0.0.1:$Port is already in use:`n$listeners"
+    } finally {
+        $probe.Stop()
+    }
+}
+
+function Test-ProcessInTree([int]$RootProcessId, [int]$CandidateProcessId) {
+    if ($RootProcessId -eq $CandidateProcessId) {
+        return $true
+    }
+
+    $processes = @(Get-CimInstance Win32_Process -ErrorAction Stop)
+    $processById = @{}
+    foreach ($process in $processes) {
+        $processById[[int]$process.ProcessId] = $process
+    }
+
+    $currentId = $CandidateProcessId
+    for ($depth = 0; $depth -lt 32; $depth++) {
+        $current = $processById[$currentId]
+        if (-not $current) {
+            return $false
+        }
+        $currentId = [int]$current.ParentProcessId
+        if ($currentId -eq $RootProcessId) {
+            return $true
+        }
+    }
+    return $false
+}
+
+function Get-LogTail([string[]]$Paths, [int]$Lines = 40) {
+    $contents = foreach ($path in $Paths) {
+        if (Test-Path $path) {
+            (Get-Content $path -Tail $Lines) -join [Environment]::NewLine
+        }
+    }
+    if ($contents) {
+        return ($contents -join "`n")
+    }
+    return "No process log was produced."
+}
+
+function Stop-StartedProcess([System.Diagnostics.Process]$Process, [string]$Service) {
+    if (-not $Process) {
+        return
+    }
+
+    try {
+        $processes = @(Get-CimInstance Win32_Process -ErrorAction Stop)
+        $processIds = New-Object "System.Collections.Generic.HashSet[int]"
+        $pending = New-Object "System.Collections.Generic.Queue[int]"
+        $tree = New-Object "System.Collections.Generic.List[object]"
+        [void]$processIds.Add([int]$Process.Id)
+        $pending.Enqueue([int]$Process.Id)
+
+        while ($pending.Count -gt 0) {
+            $parentId = $pending.Dequeue()
+            foreach ($child in $processes) {
+                if ([int]$child.ParentProcessId -eq $parentId -and $processIds.Add([int]$child.ProcessId)) {
+                    $tree.Add($child)
+                    $pending.Enqueue([int]$child.ProcessId)
+                }
+            }
+        }
+
+        [object[]]$processTree = $tree.ToArray()
+        [array]::Reverse($processTree)
+        $rootProcess = $processes | Where-Object { [int]$_.ProcessId -eq [int]$Process.Id } | Select-Object -First 1
+        if ($rootProcess) {
+            $processTree += $rootProcess
+        }
+        foreach ($entry in $processTree) {
+            $current = Get-CimInstance Win32_Process -Filter "ProcessId=$($entry.ProcessId)" -ErrorAction SilentlyContinue
+            if ($current -and
+                [int]$current.ParentProcessId -eq [int]$entry.ParentProcessId -and
+                $current.ExecutablePath -eq $entry.ExecutablePath -and
+                $current.CommandLine -eq $entry.CommandLine) {
+                $managedProcess = Get-Process -Id ([int]$entry.ProcessId) -ErrorAction SilentlyContinue
+                Stop-Process -Id ([int]$entry.ProcessId) -Force -ErrorAction Stop
+                if ($managedProcess) {
+                    $managedProcess.WaitForExit(5000)
+                }
+            }
+        }
+    } catch {
+        Write-Host "Could not stop the $Service process tree rooted at PID $($Process.Id): $($_.Exception.Message)" -ForegroundColor Yellow
+    }
+}
+
 Write-Host "CARBONWISE AI startup" -ForegroundColor Cyan
+
+$backendHost = "127.0.0.1"
+$backendPort = 8000
+$frontendHost = "127.0.0.1"
+$frontendPort = 5175
+$backendUrl = "http://${backendHost}:$backendPort"
+$frontendUrl = "http://${frontendHost}:$frontendPort"
+
+try {
+    Assert-PortAvailable $backendPort "Backend"
+    Assert-PortAvailable $frontendPort "Frontend"
+} catch {
+    Fail $_.Exception.Message
+}
 
 $python = $null
 $venvPython = Join-Path $Root ".venv\Scripts\python.exe"
@@ -88,22 +224,58 @@ $frontendOutLog = Join-Path $logDirectory "frontend.out.log"
 $frontendErrLog = Join-Path $logDirectory "frontend.err.log"
 Remove-Item $backendOutLog, $backendErrLog, $frontendOutLog, $frontendErrLog -Force -ErrorAction SilentlyContinue
 
-$backendArgument = "-m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000"
-$backend = Start-Process -PassThru -FilePath $python -ArgumentList $backendArgument -WorkingDirectory $Root -RedirectStandardOutput $backendOutLog -RedirectStandardError $backendErrLog
+$backend = $null
+$backendArgument = @(
+    "-m",
+    "uvicorn",
+    "backend.app.main:app",
+    "--host",
+    $backendHost,
+    "--port",
+    "$backendPort"
+)
 
 $frontend = $null
 $frontendReady = $false
 $backendReady = $false
+$backendListenerPid = $null
+$backendLastError = "No successful backend readiness response was received."
+$frontendLastError = "No successful frontend readiness response was received."
 
 try {
+    $backend = Start-Process -PassThru -FilePath $python -ArgumentList $backendArgument -WorkingDirectory $Root -RedirectStandardOutput $backendOutLog -RedirectStandardError $backendErrLog
+
     for ($attempt = 0; $attempt -lt 30; $attempt++) {
+        if ($backend.HasExited) {
+            break
+        }
         try {
-            $response = Invoke-RestMethod -Uri "http://127.0.0.1:8000/health" -TimeoutSec 2
-            if ($response.status -eq "ok") {
-                $backendReady = $true
-                break
+            $readiness = Invoke-RestMethod -Uri "$backendUrl/ready" -TimeoutSec 2
+            if ($readiness.status -eq "ready") {
+                $csrfResponse = Invoke-WebRequest -Uri "$backendUrl/api/auth/csrf" -TimeoutSec 2 -UseBasicParsing
+                $csrfPayload = $csrfResponse.Content | ConvertFrom-Json
+                if ($csrfResponse.StatusCode -eq 200 -and $csrfPayload.csrf_token -and $csrfResponse.Headers["Set-Cookie"] -match "carbonwise_csrf=") {
+                    $backendListener = Get-NetTCPConnection -State Listen -LocalPort $backendPort -ErrorAction SilentlyContinue |
+                        Where-Object { $_.LocalAddress -eq $backendHost } |
+                        Select-Object -First 1
+                    if ($backendListener -and (Test-ProcessInTree $backend.Id ([int]$backendListener.OwningProcess))) {
+                        $backendReady = $true
+                        $backendListenerPid = [int]$backendListener.OwningProcess
+                        break
+                    } elseif ($backendListener) {
+                        $backendLastError = "The backend endpoint is responding, but listener PID $($backendListener.OwningProcess) does not belong to this startup."
+                    } else {
+                        $backendLastError = "The backend readiness endpoints responded, but no IPv4 listener was found at $backendUrl."
+                    }
+                } else {
+                    $backendLastError = "The backend CSRF response was missing its token or carbonwise_csrf cookie."
+                }
+            } else {
+                $backendLastError = "The backend /ready endpoint did not return status 'ready'."
             }
-        } catch {}
+        } catch {
+            $backendLastError = $_.Exception.Message
+        }
         if ($backend.HasExited) {
             break
         }
@@ -111,32 +283,45 @@ try {
     }
 
     if (-not $backendReady) {
-        $details = if (Test-Path $backendErrLog) { Get-Content $backendErrLog -Tail 40 -Raw } else { "No backend log was produced." }
-        throw "The backend did not become healthy.`n$details"
+        $details = Get-LogTail @($backendOutLog, $backendErrLog)
+        throw "The backend did not become ready at $backendUrl. Last check: $backendLastError`n$details"
     }
 
-    Write-Host "Backend healthy at http://127.0.0.1:8000" -ForegroundColor Green
+    Write-Host "Backend ready at $backendUrl (database and CSRF endpoint verified)." -ForegroundColor Green
 
-    $frontend = Start-Process -PassThru -FilePath "npm.cmd" -ArgumentList @(
-        "--prefix",
-        "frontend",
-        "run",
-        "dev",
-        "--",
-        "--host",
-        "127.0.0.1",
-        "--port",
-        "5175"
-    ) -WorkingDirectory $Root -RedirectStandardOutput $frontendOutLog -RedirectStandardError $frontendErrLog
+    $node = (Get-Command node -ErrorAction Stop).Source
+    $viteEntry = Join-Path $Root "frontend\node_modules\vite\bin\vite.js"
+    $frontendArgument = "`"$viteEntry`" --host $frontendHost --port $frontendPort --strictPort"
+    $frontend = Start-Process -PassThru -FilePath $node -ArgumentList $frontendArgument -WorkingDirectory (Join-Path $Root "frontend") -RedirectStandardOutput $frontendOutLog -RedirectStandardError $frontendErrLog
 
     for ($attempt = 0; $attempt -lt 30; $attempt++) {
+        if ($frontend.HasExited) {
+            break
+        }
         try {
-            $frontendStatus = Invoke-WebRequest -Uri "http://127.0.0.1:5175/" -TimeoutSec 2 -UseBasicParsing
+            $frontendStatus = Invoke-WebRequest -Uri "$frontendUrl/" -TimeoutSec 2 -UseBasicParsing
             if ($frontendStatus.StatusCode -eq 200) {
-                $frontendReady = $true
-                break
+                $proxiedCsrf = Invoke-WebRequest -Uri "$frontendUrl/api/auth/csrf" -TimeoutSec 2 -UseBasicParsing
+                $proxiedCsrfPayload = $proxiedCsrf.Content | ConvertFrom-Json
+                if ($proxiedCsrf.StatusCode -eq 200 -and $proxiedCsrfPayload.csrf_token -and $proxiedCsrf.Headers["Set-Cookie"] -match "carbonwise_csrf=") {
+                    $frontendListener = Get-NetTCPConnection -State Listen -LocalPort $frontendPort -ErrorAction SilentlyContinue |
+                        Where-Object { $_.LocalAddress -eq $frontendHost } |
+                        Select-Object -First 1
+                    if ($frontendListener -and (Test-ProcessInTree $frontend.Id ([int]$frontendListener.OwningProcess))) {
+                        $frontendReady = $true
+                        break
+                    } elseif ($frontendListener) {
+                        $frontendLastError = "The frontend responds, but listener PID $($frontendListener.OwningProcess) does not belong to this startup."
+                    } else {
+                        $frontendLastError = "The frontend responds, but no IPv4 listener was found at $frontendUrl."
+                    }
+                } else {
+                    $frontendLastError = "The Vite-proxied CSRF response was missing its token or carbonwise_csrf cookie."
+                }
             }
-        } catch {}
+        } catch {
+            $frontendLastError = $_.Exception.Message
+        }
         if ($frontend.HasExited) {
             break
         }
@@ -144,12 +329,12 @@ try {
     }
 
     if (-not $frontendReady) {
-        $details = if (Test-Path $frontendErrLog) { Get-Content $frontendErrLog -Tail 40 -Raw } else { "No frontend log was produced." }
-        throw "The frontend did not become available.`n$details"
+        $details = Get-LogTail @($frontendOutLog, $frontendErrLog)
+        throw "The frontend did not become available with a working API proxy at $frontendUrl. Last check: $frontendLastError`n$details"
     }
 
-    Write-Host "Frontend available at http://127.0.0.1:5175/" -ForegroundColor Green
-    Write-Host "API docs: http://127.0.0.1:8000/docs"
+    Write-Host "Frontend available at $frontendUrl/ (Vite-proxied CSRF endpoint verified)." -ForegroundColor Green
+    Write-Host "API docs: $backendUrl/docs"
     Write-Host "Backend logs: $backendOutLog and $backendErrLog"
     Write-Host "Frontend logs: $frontendOutLog and $frontendErrLog"
     Write-Host "Press Ctrl+C to stop both processes." -ForegroundColor Yellow
@@ -159,20 +344,17 @@ try {
     }
 
     if ($backend.HasExited) {
-        $details = if (Test-Path $backendErrLog) { Get-Content $backendErrLog -Tail 60 -Raw } else { "No backend log was produced." }
-        throw "The backend process exited unexpectedly.`n$details"
+        $details = Get-LogTail @($backendOutLog, $backendErrLog) 60
+        $processId = if ($backendListenerPid) { $backendListenerPid } else { $backend.Id }
+        throw "The backend process exited unexpectedly (PID $processId).`n$details"
     }
     if ($frontend.HasExited) {
-        $details = if (Test-Path $frontendErrLog) { Get-Content $frontendErrLog -Tail 60 -Raw } else { "No frontend log was produced." }
-        throw "The frontend process exited unexpectedly.`n$details"
+        $details = Get-LogTail @($frontendOutLog, $frontendErrLog) 60
+        throw "The frontend process exited unexpectedly (PID $($frontend.Id)).`n$details"
     }
 } catch {
     Fail $_.Exception.Message
 } finally {
-    if ($frontend -and -not $frontend.HasExited) {
-        Stop-Process -Id $frontend.Id -Force -ErrorAction SilentlyContinue
-    }
-    if ($backend -and -not $backend.HasExited) {
-        Stop-Process -Id $backend.Id -Force -ErrorAction SilentlyContinue
-    }
+    Stop-StartedProcess $frontend "frontend"
+    Stop-StartedProcess $backend "backend"
 }

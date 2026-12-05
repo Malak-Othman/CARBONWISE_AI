@@ -13,6 +13,8 @@ from backend.app.api import (
     auth,
     datasets,
     engineering,
+    engineering_basis,
+    engineering_reference,
     process_design,
     projects,
     reports,
@@ -20,7 +22,11 @@ from backend.app.api import (
     scientific_foundation,
     mp8,
     visualization,
+    workflow,
     adsorption_science,
+    engineering_models,
+    material_selection,
+    synthetic_dataset,
 )
 from backend.app.core.config import Settings, get_settings
 from backend.app.db.session import make_session_factory
@@ -31,7 +37,7 @@ def create_app(
     session_factory: Callable[[], Session] | None = None,
 ) -> FastAPI:
     app_settings = settings or get_settings()
-    app = FastAPI(title="CARBONWISE AI API", version="0.1.0")
+    app = FastAPI(title="CARBONWISE API", version="0.1.0")
     app.state.settings = app_settings
     app.state.session_factory = session_factory or make_session_factory(
         app_settings.database_url
@@ -65,10 +71,16 @@ def create_app(
     app.include_router(scientific_foundation.router, prefix="/api")
     app.include_router(process_design.router, prefix="/api/process")
     app.include_router(engineering.router, prefix="/api")
+    app.include_router(engineering_basis.router, prefix="/api")
+    app.include_router(engineering_reference.router, prefix="/api")
     app.include_router(reports.router, prefix="/api")
     app.include_router(mp8.router, prefix="/api")
     app.include_router(visualization.router, prefix="/api")
     app.include_router(adsorption_science.router, prefix="/api")
+    app.include_router(engineering_models.router, prefix="/api")
+    app.include_router(material_selection.router, prefix="/api")
+    app.include_router(workflow.router, prefix="/api")
+    app.include_router(synthetic_dataset.router, prefix="/api")
 
     @app.get("/health", tags=["health"])
     def health() -> dict[str, str]:

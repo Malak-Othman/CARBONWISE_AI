@@ -11,6 +11,7 @@ from backend.app.db.session import get_session
 from backend.app.models.project import Project
 from backend.app.models.user import User
 from backend.app.schemas.project import ProjectCreate, ProjectRead, ProjectUpdate
+from backend.app.services.master_project import ensure_master_project
 
 router = APIRouter(tags=["projects"])
 
@@ -54,6 +55,7 @@ def list_projects(
     session: Session = Depends(get_session),
     user: User = Depends(get_current_user),
 ) -> list[Project]:
+    ensure_master_project(session, user)
     return list(
         session.scalars(
             select(Project)

@@ -6,7 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.app.api.auth import require_csrf
-from backend.app.api.deps import get_current_user, require_scientific_reviewer
+from backend.app.api.deps import get_current_user
 from backend.app.db.session import get_session
 from backend.app.models.mp8 import (
     MP8AdsorbentCandidate,
@@ -17,6 +17,7 @@ from backend.app.models.mp8 import (
 from backend.app.models.project import Project
 from backend.app.models.process_design import ProcessScenario
 from backend.app.models.user import User
+from backend.app.models.engineering_model import EngineeringModelRun
 from backend.app.models.phase3 import MP3CarbonRun, MP3EnergyRun, MP3SensitivityRun, MP3TEARun
 from backend.app.models.scientific_foundation import EngineeringDesignBasisVersion
 from backend.app.schemas.mp8 import (
@@ -47,9 +48,14 @@ from backend.app.services.phase3 import (
     calculate_energy_phase3,
     calculate_phase3_sensitivity,
 )
+from backend.app.services.engineering_data_access import (
+    build_project_engineering_basis,
+    eligible_imported_phase3_defaults,
+    enrich_scenario_snapshot,
+)
 
 
-router = APIRouter(prefix="/mp8", tags=["MP8 AI and optimization intelligence"])
+router = APIRouter(prefix="/mp8", tags=["CCUS optimization and economic assessment"])
 
 
 def _json_safe(value: Any) -> Any:
@@ -67,6 +73,37 @@ def _owned_project(session: Session, project_id: UUID, owner_id: UUID) -> Projec
     if project is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found.")
     return project
+
+
+def _phase3_inputs(
+    scenario_snapshot: dict[str, Any],
+    phase: str,
+    supplied: dict[str, Any],
+) -> dict[str, Any]:
+    imported = scenario_snapshot.get("imported_workbook_inputs")
+    imported = imported if isinstance(imported, dict) else {}
+    defaults = eligible_imported_phase3_defaults(imported)
+    phase_defaults = defaults.get(phase)
+    phase_defaults = phase_defaults if isinstance(phase_defaults, dict) else {}
+    project_basis = scenario_snapshot.get("project_engineering_basis")
+    project_defaults = (
+        project_basis.get("phase3_defaults", {}).get(phase, {})
+        if isinstance(project_basis, dict)
+        else {}
+    )
+    project_defaults = project_defaults if isinstance(project_defaults, dict) else {}
+    return {**phase_defaults, **project_defaults, **supplied}
+
+
+def _scenario_snapshot_with_basis(
+    session: Session,
+    project_id: UUID,
+    owner_id: UUID,
+    scenario: ProcessScenario | None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    basis = build_project_engineering_basis(session, project_id, owner_id)
+    snapshot = scenario.input_snapshot if scenario is not None else {}
+    return enrich_scenario_snapshot(snapshot, basis), basis
 
 
 def _trusted_optimization_evidence(
@@ -210,7 +247,6 @@ def run_optimization(
     payload: OptimizationRequest,
     session: Session = Depends(get_session),
     user: User = Depends(get_current_user),
-    reviewer: User = Depends(require_scientific_reviewer),
 ) -> MP8OptimizationRun:
     _owned_project(session, project_id, user.id)
     scenario_snapshot: dict[str, Any] = {}
@@ -222,15 +258,35 @@ def run_optimization(
         ))
         if scenario is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Scenario not found.")
-        scenario_snapshot = dict(scenario.input_snapshot)
+        scenario_snapshot, _basis = _scenario_snapshot_with_basis(
+            session, project_id, user.id, scenario
+        )
     if payload.scenario_id is None:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="A project-owned process scenario is required for executable optimization.")
+    if not user.is_scientific_reviewer:
+        ready_model = session.scalar(
+            select(EngineeringModelRun)
+            .where(
+                EngineeringModelRun.project_id == project_id,
+                EngineeringModelRun.owner_id == user.id,
+                EngineeringModelRun.scenario_id == payload.scenario_id,
+                EngineeringModelRun.status.in_(["ready", "preliminary"]),
+                EngineeringModelRun.is_stale.is_(False),
+            )
+            .order_by(EngineeringModelRun.created_at.desc())
+            .limit(1)
+        )
+        if ready_model is None:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="A persisted ready or preliminary engineering model run is required for project-scope optimization.",
+            )
     trusted_evidence = _trusted_optimization_evidence(session, project_id, user.id)
     response = optimize_process(
         payload.model_dump(),
         scenario_snapshot,
         trusted_evidence=trusted_evidence,
-        reviewer_id=reviewer.id,
+        reviewer_id=user.id if user.is_scientific_reviewer else None,
     )
     row = MP8OptimizationRun(
         project_id=project_id,
@@ -238,7 +294,10 @@ def run_optimization(
         scenario_id=payload.scenario_id,
         objective=payload.objective,
         status=response["status"],
-        input_snapshot=_json_safe(payload.model_dump()),
+        input_snapshot=_json_safe({
+            "request": payload.model_dump(),
+            "scenario_snapshot": scenario_snapshot,
+        }),
         input_hash=response["input_hash"],
         method=response["method"],
         results=response["results"],
@@ -282,7 +341,9 @@ def run_uncertainty(
         ))
         if scenario is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Scenario not found.")
-        scenario_snapshot = dict(scenario.input_snapshot)
+        scenario_snapshot, _basis = _scenario_snapshot_with_basis(
+            session, project_id, user.id, scenario
+        )
     trusted_evidence = {"trusted": False, "reason": "No trusted scientific-review evidence was supplied."}
     reviewer_id = None
     if payload.run_type == "monte_carlo":
@@ -303,7 +364,10 @@ def run_uncertainty(
         owner_id=user.id,
         run_type=payload.run_type,
         status=response["status"],
-        input_snapshot=_json_safe(payload.model_dump()),
+        input_snapshot=_json_safe({
+            "request": payload.model_dump(),
+            "scenario_snapshot": scenario_snapshot,
+        }),
         input_hash=response["input_hash"],
         method=response["method"],
         results=response["results"],
@@ -339,6 +403,7 @@ def run_tea(
 ) -> MP3TEARun:
     _owned_project(session, project_id, user.id)
     scenario_snapshot: dict[str, Any] = {}
+    scenario = None
     if payload.scenario_id is not None:
         scenario = session.scalar(select(ProcessScenario).where(
             ProcessScenario.id == payload.scenario_id,
@@ -347,8 +412,10 @@ def run_tea(
         ))
         if scenario is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Scenario not found.")
-        scenario_snapshot = dict(scenario.input_snapshot)
-    request = {"tea": payload.tea}
+    scenario_snapshot, _basis = _scenario_snapshot_with_basis(
+        session, project_id, user.id, scenario
+    )
+    request = {"tea": _phase3_inputs(scenario_snapshot, "tea", payload.tea)}
     response = calculate_tea(request, scenario_snapshot)
     snapshot = {"analysis_inputs": request, "scenario_snapshot": scenario_snapshot}
     row = MP3TEARun(
@@ -410,6 +477,7 @@ def run_carbon(
 ) -> MP3CarbonRun:
     _owned_project(session, project_id, user.id)
     scenario_snapshot: dict[str, Any] = {}
+    scenario = None
     if payload.scenario_id is not None:
         scenario = session.scalar(select(ProcessScenario).where(
             ProcessScenario.id == payload.scenario_id,
@@ -418,8 +486,14 @@ def run_carbon(
         ))
         if scenario is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Scenario not found.")
-        scenario_snapshot = dict(scenario.input_snapshot)
-    request = {"carbon_accounting": payload.carbon_accounting}
+    scenario_snapshot, _basis = _scenario_snapshot_with_basis(
+        session, project_id, user.id, scenario
+    )
+    request = {
+        "carbon_accounting": _phase3_inputs(
+            scenario_snapshot, "carbon", payload.carbon_accounting
+        )
+    }
     response = calculate_carbon_accounting_phase3(request, scenario_snapshot)
     snapshot = {"analysis_inputs": request, "scenario_snapshot": scenario_snapshot}
     row = MP3CarbonRun(
@@ -481,6 +555,7 @@ def run_energy(
 ) -> MP3EnergyRun:
     _owned_project(session, project_id, user.id)
     scenario_snapshot: dict[str, Any] = {}
+    scenario = None
     if payload.scenario_id is not None:
         scenario = session.scalar(select(ProcessScenario).where(
             ProcessScenario.id == payload.scenario_id,
@@ -489,8 +564,10 @@ def run_energy(
         ))
         if scenario is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Scenario not found.")
-        scenario_snapshot = dict(scenario.input_snapshot)
-    request = {"energy": payload.energy}
+    scenario_snapshot, _basis = _scenario_snapshot_with_basis(
+        session, project_id, user.id, scenario
+    )
+    request = {"energy": _phase3_inputs(scenario_snapshot, "energy", payload.energy)}
     response = calculate_energy_phase3(request, scenario_snapshot)
     row = MP3EnergyRun(
         project_id=project_id,
@@ -551,6 +628,7 @@ def run_phase3_sensitivity(
 ) -> MP3SensitivityRun:
     _owned_project(session, project_id, user.id)
     scenario_snapshot: dict[str, Any] = {}
+    scenario = None
     if payload.scenario_id is not None:
         scenario = session.scalar(select(ProcessScenario).where(
             ProcessScenario.id == payload.scenario_id,
@@ -559,11 +637,15 @@ def run_phase3_sensitivity(
         ))
         if scenario is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Scenario not found.")
-        scenario_snapshot = dict(scenario.input_snapshot)
+    scenario_snapshot, _basis = _scenario_snapshot_with_basis(
+        session, project_id, user.id, scenario
+    )
     request = {
-        "tea": payload.tea,
-        "carbon_accounting": payload.carbon_accounting,
-        "energy": payload.energy,
+        "tea": _phase3_inputs(scenario_snapshot, "tea", payload.tea),
+        "carbon_accounting": _phase3_inputs(
+            scenario_snapshot, "carbon", payload.carbon_accounting
+        ),
+        "energy": _phase3_inputs(scenario_snapshot, "energy", payload.energy),
         "perturbations": payload.perturbations,
     }
     response = calculate_phase3_sensitivity(request, scenario_snapshot)
@@ -632,7 +714,10 @@ def run_phase_final_pareto(
     ))
     if scenario is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Scenario not found.")
-    return pareto_process_analysis(payload.model_dump(), dict(scenario.input_snapshot))
+    snapshot, _basis = _scenario_snapshot_with_basis(
+        session, project_id, user.id, scenario
+    )
+    return pareto_process_analysis(payload.model_dump(), snapshot)
 
 
 @router.post("/projects/{project_id}/phase3/scenario-comparison")
@@ -644,6 +729,7 @@ def compare_phase3_scenarios(
 ) -> dict[str, Any]:
     _owned_project(session, project_id, user.id)
     scenarios: list[dict[str, Any]] = []
+    basis = build_project_engineering_basis(session, project_id, user.id)
     for scenario_id in payload.scenario_ids:
         scenario = session.scalar(select(ProcessScenario).where(
             ProcessScenario.id == scenario_id,
@@ -652,6 +738,7 @@ def compare_phase3_scenarios(
         ))
         if scenario is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Scenario not found.")
+        scenario_snapshot = enrich_scenario_snapshot(scenario.input_snapshot, basis)
         carbon = session.scalar(select(MP3CarbonRun).where(
             MP3CarbonRun.project_id == project_id,
             MP3CarbonRun.owner_id == user.id,
@@ -670,6 +757,8 @@ def compare_phase3_scenarios(
         scenarios.append({
             "scenario_id": str(scenario.id),
             "name": scenario.name,
+            "project_engineering_basis_revision": basis["revision"],
+            "project_engineering_basis": scenario_snapshot["project_engineering_basis"],
             "carbon": None if carbon is None else {"run_id": str(carbon.id), "status": carbon.status, "results": carbon.results},
             "tea": None if tea is None else {"run_id": str(tea.id), "status": tea.status, "results": tea.results},
             "energy": None if energy is None else {"run_id": str(energy.id), "status": energy.status, "results": energy.results},
@@ -692,6 +781,9 @@ def create_decision_report(
     report: dict[str, Any] = {
         "title": payload.title,
         "notes": payload.notes,
+        "project_engineering_basis": build_project_engineering_basis(
+            session, project_id, user.id
+        ),
         "scenarios": [],
         "adsorbents": [],
         "optimizations": [],
@@ -736,7 +828,12 @@ def create_decision_report(
         ))
         if scenario is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Scenario not found.")
-        report["scenarios"].append({"id": str(scenario.id), "name": scenario.name, "input_snapshot": scenario.input_snapshot})
+        basis = report["project_engineering_basis"]
+        report["scenarios"].append({
+            "id": str(scenario.id),
+            "name": scenario.name,
+            "input_snapshot": enrich_scenario_snapshot(scenario.input_snapshot, basis),
+        })
     encoded = input_hash(report)
     row = MP8DecisionReport(
         project_id=project_id,

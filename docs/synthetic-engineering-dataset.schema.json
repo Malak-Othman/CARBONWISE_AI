@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://carbonwise.local/schemas/synthetic-engineering-dataset.schema.json",
+  "title": "CARBONWISE Synthetic Engineering Dataset Import Contract",
+  "type": "object",
+  "required": ["dataset_version", "data_classification"],
+  "properties": {
+    "dataset_version": {"type": "string", "minLength": 1},
+    "data_classification": {
+      "enum": [
+        "ASSUMED_SYNTHETIC",
+        "CALCULATED_FROM_ASSUMPTIONS",
+        "USER_INPUT",
+        "LITERATURE",
+        "EXPERIMENTAL"
+      ]
+    },
+    "provenance": {"type": "object"}
+  },
+  "additionalProperties": {
+    "type": "array",
+    "items": {
+      "type": "object",
+      "required": ["parameter", "value", "unit", "data_classification"],
+      "properties": {
+        "parameter": {"type": "string", "minLength": 1},
+        "value": {"type": "number"},
+        "unit": {"type": "string", "minLength": 1},
+        "data_classification": {
+          "enum": [
+            "ASSUMED_SYNTHETIC",
+            "CALCULATED_FROM_ASSUMPTIONS",
+            "USER_INPUT",
+            "LITERATURE",
+            "EXPERIMENTAL"
+          ]
+        },
+        "conditions": {"type": "object"},
+        "source": {"type": ["string", "null"]},
+        "assumption_rationale": {"type": ["string", "null"]},
+        "applicable_model": {"type": ["string", "null"]},
+        "confidence": {"enum": ["LOW", "MEDIUM", "HIGH"]}
+      },
+      "additionalProperties": true
+    }
+  }
+}

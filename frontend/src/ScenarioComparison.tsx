@@ -1,27 +1,107 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import {
   comparePhase3Scenarios,
   compareProcessScenarios,
+  compareIndependentEngineeringScenarios,
   getApiErrorMessage,
   listProcessScenarios,
   type ProcessScenario,
   type Project,
   type ScenarioComparisonResult,
+  type IndependentScenarioComparisonResult,
 } from "./api";
+import EngineeringBarChart from "./EngineeringBarChart";
+import { getScenarioComparisonMetrics } from "./scientificData";
+import { defaultComparisonScenarioIds } from "./scenarioSelection";
+import { Phase3ScenarioComparisonVisualizations } from "./ModuleEngineeringVisualizations";
+
+function ScenarioComparisonChart({
+  comparison,
+  activeScenarioId,
+}: {
+  comparison: ScenarioComparisonResult;
+  activeScenarioId: string | null;
+}) {
+  const metrics = useMemo(() => getScenarioComparisonMetrics(comparison), [comparison]);
+  const [selectedMetricId, setSelectedMetricId] = useState("");
+  const selectedMetric = metrics.find((metric) => metric.id === selectedMetricId)
+    ?? metrics[0];
+
+  useEffect(() => {
+    if (selectedMetric?.id !== selectedMetricId) {
+      setSelectedMetricId(selectedMetric?.id ?? "");
+    }
+  }, [selectedMetric, selectedMetricId]);
+
+  if (!selectedMetric) {
+    return (
+      <div className="scenario-chart-empty">
+        <strong>No comparable numeric result with known units</strong>
+        <p>
+          Charts require the same explicitly unit-mapped metric in every selected ready run.
+          Missing, blocked, reference-only, unsupported-unit, and version-incompatible values
+          remain in the raw results below and are not compared.
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <section className="scenario-chart" aria-labelledby="scenario-chart-title">
+      <div className="scenario-chart__heading">
+        <div>
+          <span className="section-kicker">PERSISTED CALCULATION OUTPUTS</span>
+          <h3 id="scenario-chart-title">Scenario comparison</h3>
+        </div>
+        <label>
+          Calculation metric
+          <select
+            value={selectedMetric.id}
+            onChange={(event) => setSelectedMetricId(event.target.value)}
+          >
+            {metrics.map((metric) => (
+              <option key={metric.id} value={metric.id}>
+                {metric.calculationType.replace(/_/g, " ")} · {metric.label}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <EngineeringBarChart
+        description={`${selectedMetric.calculationType.replace(/_/g, " ")} · ${selectedMetric.label}`}
+        unit={selectedMetric.unit}
+        data={selectedMetric.values.map((value) => ({
+          id: value.scenarioId,
+          label: `${value.scenarioName}${value.scenarioId === activeScenarioId ? " · active" : ""}`,
+          value: value.value,
+          highlighted: value.scenarioId === activeScenarioId,
+        }))}
+      />
+      <p className="scenario-chart__note">
+        Only same-path calculated metrics with explicit matching units are plotted. Missing,
+        blocked, reference-only, unsupported-unit, and version-incompatible values are not
+        normalized or estimated.
+      </p>
+    </section>
+  );
+}
 
 export default function ScenarioComparison({
   projects,
   selectedProjectId,
   onSelectProject,
+  activeScenarioId = null,
 }: {
   projects: Project[];
   selectedProjectId: string | null;
   onSelectProject: (projectId: string | null) => void;
+  activeScenarioId?: string | null;
 }) {
   const [scenarios, setScenarios] = useState<ProcessScenario[]>([]);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [comparison, setComparison] = useState<ScenarioComparisonResult | null>(null);
   const [phase3Comparison, setPhase3Comparison] = useState<Record<string, unknown> | null>(null);
+  const [independentComparison, setIndependentComparison] = useState<IndependentScenarioComparisonResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [comparing, setComparing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -40,7 +120,7 @@ export default function ScenarioComparison({
       .then((rows) => {
         if (!active) return;
         setScenarios(rows);
-        setSelectedIds((current) => current.filter((id) => rows.some((row) => row.id === id)));
+        setSelectedIds((current) => defaultComparisonScenarioIds(rows, current));
         setComparison(null);
       })
       .catch((loadError) => {
@@ -64,8 +144,13 @@ export default function ScenarioComparison({
         compareProcessScenarios(selectedProjectId, selectedIds),
         comparePhase3Scenarios(selectedProjectId, selectedIds),
       ]);
+      const independent = await compareIndependentEngineeringScenarios(
+        selectedProjectId,
+        selectedIds,
+      );
       setComparison(engineering);
       setPhase3Comparison(phase3);
+      setIndependentComparison(independent);
     } catch (compareError) {
       setError(getApiErrorMessage(compareError));
     } finally {
@@ -123,16 +208,101 @@ export default function ScenarioComparison({
             ))}
           </div>
           <button className="button button--primary" type="submit" disabled={selectedIds.length === 0 || comparing}>
-            {comparing ? "Comparing…" : "Compare persisted runs"}
+          {comparing ? "Comparing…" : "Compare live engineering scenarios"}
           </button>
         </form>
       )}
 
       {error && <div className="process-error" role="alert">{error}</div>}
 
+      {independentComparison && (
+        <div className="master3-results">
+          <h3>Independent engineering scenario comparison</h3>
+          {!independentComparison.common_basis.valid ? (
+            <div className="process-error" role="alert">
+              Common basis invalid:
+              <ul>
+                {independentComparison.common_basis.invalid.map((item) => (
+                  <li key={item}>{item}</li>
+                ))}
+              </ul>
+            </div>
+          ) : (
+            <div className="process-status-badge ready">Common basis valid</div>
+          )}
+          {independentComparison.persistence && (
+            <p>
+              Comparison runs persisted: {independentComparison.persistence.calculation_types.join(", ")}
+            </p>
+          )}
+          <div className="scenario-comparison-table" role="table">
+            {independentComparison.scenarios.map((scenario) => (
+              <article className="scenario-comparison-row" key={scenario.scenario_id} role="row">
+                <div role="rowheader">
+                  <strong>{scenario.name}</strong>
+                  <span>{scenario.status}</span>
+                </div>
+                {Object.entries(scenario.metrics).map(([key, metric]) => (
+                  <div key={key} role="cell">
+                    <strong>{metric.label}</strong>
+                    <span>{metric.status}</span>
+                    {metric.value !== null ? (
+                      <small>{metric.value} {metric.unit}</small>
+                    ) : (
+                      <p>Missing: {(metric.missing_inputs ?? []).join(", ") || "No comparable valid result"}</p>
+                    )}
+                  </div>
+                ))}
+              </article>
+            ))}
+          </div>
+          <section className="scenario-recommendation" aria-labelledby="independent-winners-title">
+            <h4 id="independent-winners-title">Per-metric winners</h4>
+            {Object.keys(independentComparison.best_by_metric).length === 0 ? (
+              <p>No metric has valid comparable values across every scenario.</p>
+            ) : (
+              <ul>
+                {Object.entries(independentComparison.best_by_metric).map(([key, winner]) => (
+                  <li key={key}>
+                    {key}: {winner.name} — {winner.value} {winner.unit}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+          {independentComparison.scenarios.map((scenario) => (
+            <details className="module-visual-trace" key={`trace-${scenario.scenario_id}`}>
+              <summary>{scenario.name} traceability</summary>
+              <pre>{JSON.stringify({
+                phase2: scenario.phase2,
+                phase3: scenario.phase3,
+                phase4: scenario.phase4,
+                input_snapshot: scenario.input_snapshot,
+              }, null, 2)}</pre>
+            </details>
+          ))}
+        </div>
+      )}
+
       {comparison && (
         <div className="master3-results">
           <h3>Scenario calculation comparison</h3>
+          <section className="scenario-recommendation" aria-labelledby="scenario-recommendation-title">
+            <div className="section-kicker">EVIDENCE-BASED DECISION SUPPORT</div>
+            <h4 id="scenario-recommendation-title">Recommendation {comparison.recommendation.status}</h4>
+            <p>{comparison.recommendation.summary}</p>
+            <div className="scenario-recommendation__columns">
+              <div>
+                <strong>Ranking criteria</strong>
+                <ul>{comparison.recommendation.criteria.map((criterion) => <li key={criterion}>{criterion}</li>)}</ul>
+              </div>
+              <div>
+                <strong>Required to rank</strong>
+                <ul>{comparison.recommendation.required_data.map((item) => <li key={item}>{item}</li>)}</ul>
+              </div>
+            </div>
+          </section>
+          <ScenarioComparisonChart comparison={comparison} activeScenarioId={activeScenarioId} />
           {comparison.incompatible.length > 0 && (
             <div className="process-error">
               Version incompatibilities: {comparison.incompatible.join("; ")}
@@ -141,7 +311,11 @@ export default function ScenarioComparison({
           {phase3Comparison && (
             <div className="master3-results">
               <h3>Phase 3 carbon, energy, and TEA comparison</h3>
-              <pre>{JSON.stringify(phase3Comparison, null, 2)}</pre>
+              <Phase3ScenarioComparisonVisualizations comparison={phase3Comparison} />
+              <details className="module-visual-trace">
+                <summary>Raw Phase 3 comparison response</summary>
+                <pre>{JSON.stringify(phase3Comparison, null, 2)}</pre>
+              </details>
             </div>
           )}
           <div className="scenario-comparison-table" role="table">
@@ -163,7 +337,10 @@ export default function ScenarioComparison({
                         <p>Missing: {value.missing_inputs.join(", ")}</p>
                       )}
                       {Object.keys(value?.results ?? {}).length > 0 && (
-                        <pre>{JSON.stringify(value.results, null, 2)}</pre>
+                        <details>
+                          <summary>Calculation results</summary>
+                          <pre>{JSON.stringify(value.results, null, 2)}</pre>
+                        </details>
                       )}
                     </div>
                   );

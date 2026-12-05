@@ -101,12 +101,20 @@ export function ProcessScene({
   resetKey = 0,
   showEquipment = true,
   showStreams = true,
+  technologyCode,
+  configurationLabel,
+  equipmentRecords,
+  streamRecords,
 }: {
   selectedEquipment: string;
   onSelectEquipment: (equipment: string) => void;
   resetKey?: number;
   showEquipment?: boolean;
   showStreams?: boolean;
+  technologyCode?: string | null;
+  configurationLabel?: string | null;
+  equipmentRecords?: Array<Record<string, unknown>>;
+  streamRecords?: Array<Record<string, unknown>>;
 }) {
   return (
     <SceneErrorBoundary sceneName="Process scene">
@@ -117,6 +125,10 @@ export function ProcessScene({
           resetKey={resetKey}
           showEquipment={showEquipment}
           showStreams={showStreams}
+          technologyCode={technologyCode}
+          configurationLabel={configurationLabel}
+          equipmentRecords={equipmentRecords}
+          streamRecords={streamRecords}
         />
       </Suspense>
     </SceneErrorBoundary>

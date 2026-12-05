@@ -78,11 +78,13 @@ def build_report_payload(
         "phase_5_ml_status": "EXPLORATORY — NOT SCIENTIFICALLY VALIDATED",
         "phase_6_engineering_status": "PRELIMINARY PROCESS DESIGN — NOT CERTIFIED INDUSTRIAL ENGINEERING",
         "runs": engineering_rows,
+        "project_engineering_basis": extended.get("project_engineering_basis", {}),
         "adsorbents": extended.get("adsorbents", []),
         "optimization": extended.get("optimization", []),
         "uncertainty": extended.get("uncertainty", []),
         "tea": extended.get("tea", []),
         "carbon": extended.get("carbon", []),
+        "pilot": extended.get("pilot", []),
         "ml": extended.get("ml", {}),
         "decision_reports": extended.get("decision_reports", []),
         "limitations": [
@@ -134,7 +136,7 @@ def export_xlsx(
     workbook = Workbook()
     summary = workbook.active
     summary.title = "Report Summary"
-    summary.append(["CARBONWISE AI Engineering Report"])
+    summary.append(["CARBONWISE Engineering Report"])
     summary.append(["Generated at", payload["generated_at"]])
     summary.append(["Project ID", str(project.id)])
     summary.append(["Project name", project.name])
@@ -158,6 +160,35 @@ def export_xlsx(
     snapshot.append(["Parameter", "Value"])
     snapshot.append(["Scenario input snapshot", json.dumps(scenario.input_snapshot, sort_keys=True, ensure_ascii=True)])
     snapshot.append(["Scenario validation report", json.dumps(scenario.validation_report, sort_keys=True, ensure_ascii=True)])
+    snapshot.append([
+        "Project engineering basis",
+        json.dumps(payload["project_engineering_basis"], sort_keys=True, ensure_ascii=True),
+    ])
+    engineering_basis = payload["project_engineering_basis"]
+    if engineering_basis:
+        basis_sheet = workbook.create_sheet("Engineering Basis")
+        basis_sheet.append([
+            "Parameter", "Scope", "Reported value", "Reported unit",
+            "Normalized value", "Normalized unit", "State", "Classification",
+            "Confidence", "Source file", "Worksheet", "Cell", "Issue",
+        ])
+        for observation in engineering_basis.get("observations", []):
+            source = observation.get("source") or {}
+            basis_sheet.append([
+                observation.get("parameter") or observation.get("label"),
+                observation.get("scope"),
+                observation.get("raw_value"),
+                observation.get("unit"),
+                observation.get("normalized_value"),
+                observation.get("normalized_unit"),
+                observation.get("state"),
+                observation.get("classification"),
+                observation.get("confidence"),
+                observation.get("dataset_filename"),
+                source.get("worksheet"),
+                source.get("cell"),
+                observation.get("issue"),
+            ])
 
     section_names = [
         ("Adsorbents", "adsorbents"),
@@ -165,6 +196,7 @@ def export_xlsx(
         ("Uncertainty", "uncertainty"),
         ("Techno-Economic", "tea"),
         ("Carbon Accounting", "carbon"),
+        ("Pilot Plant", "pilot"),
         ("ML Governance", "ml"),
         ("Decision Reports", "decision_reports"),
     ]
@@ -205,7 +237,7 @@ def export_pdf(
 ) -> bytes:
     payload = build_report_payload(project, scenario, runs, extended=extended)
     lines = [
-        "CARBONWISE AI Engineering Report",
+        "CARBONWISE Engineering Report",
         f"Generated at: {payload['generated_at']}",
         f"Project: {project.name} ({project.id})",
         f"Scenario: {scenario.name} ({scenario.id})",
@@ -214,6 +246,19 @@ def export_pdf(
         f"Phase 6 engineering: {payload['phase_6_engineering_status']}",
         "",
     ]
+    basis = payload["project_engineering_basis"]
+    if basis:
+        lines.extend([
+            "Project Engineering Basis:",
+            f"Revision: {basis.get('revision', 'unavailable')}",
+            f"Datasets: {len(basis.get('datasets', []))}",
+            f"State counts: {json.dumps(basis.get('state_counts', {}), sort_keys=True)}",
+            (
+                "Detailed input values, classifications, and source locations are "
+                "included in the XLSX Engineering Basis sheet."
+            ),
+            "",
+        ])
     if not runs:
         lines.extend(["No calculation runs are available.", "This is an incomplete transparent report.", ""])
     for index, run in enumerate(runs):

@@ -4,15 +4,20 @@ import {
   listEngineeringCalculations,
   listProcessScenarios,
   getVisualizationSnapshot,
+  getProcessSynthesis,
+  runEngineeringCalculation,
   type CalculationRun,
   type VisualizationSnapshot,
   type ProcessScenario,
   type Project,
+  type ProcessSynthesisRun,
 } from "./api";
 import { extractScalarResults } from "./scientificData";
+import { processTopologyFor } from "./processTopology";
+import EngineeringBarChart from "./EngineeringBarChart";
+import PresentationPlant3D from "./PresentationPlant3D";
 import {
   MolecularScene,
-  ProcessScene,
   ProvenancePanel,
   ScientificStatus,
   type VisualizationStatus,
@@ -61,9 +66,9 @@ const modules: Array<{
   {
     id: "process",
     title: "3D Process Explorer",
-    description: "Schematic adsorber, regenerator, exchanger, and stream arrangement.",
-    status: "Illustrative",
-    mode: "demonstration",
+    description: "Interactive plant geometry and routed streams from the selected scenario's persisted process synthesis.",
+    status: "Engineering calculation",
+    mode: "engineering",
   },
   {
     id: "exploration",
@@ -101,12 +106,6 @@ const modules: Array<{
     mode: "engineering",
   },
 ];
-
-const equipmentDescriptions: Record<string, string> = {
-  Adsorber: "Contact stage where a selected sorbent may remove CO2 from a gas stream; the current view has no validated equipment model.",
-  Regenerator: "Conceptual stage for releasing previously captured CO2; regeneration conditions and duty are not modeled.",
-  "Heat Exchanger": "Conceptual heat-transfer equipment; no inlet/outlet temperatures, duty, area, or performance are calculated.",
-};
 
 function ModuleCard({
   title,
@@ -230,6 +229,7 @@ function ScientificChart({
   loading: boolean;
 }) {
   const [selectedRunId, setSelectedRunId] = useState("");
+  const [selectedUnit, setSelectedUnit] = useState("");
   const selected = runs.find((run) => run.id === selectedRunId)
     ?? runs.find((run) => run.status === "ready")
     ?? runs[0];
@@ -239,6 +239,13 @@ function ScientificChart({
       typeof selected.results.currency === "string" ? selected.results.currency : undefined,
     )
     : [];
+  const availableUnits = [...new Set(
+    values.filter((value) => value.unit !== "Unit unavailable").map((value) => value.unit),
+  )];
+  const activeUnit = availableUnits.includes(selectedUnit)
+    ? selectedUnit
+    : availableUnits[0] ?? "";
+  const chartValues = values.filter((value) => value.unit === activeUnit);
 
   if (loading) {
     return <div className="process-empty-inline" role="status">Loading persisted calculation data…</div>;
@@ -279,8 +286,8 @@ function ScientificChart({
         <ScientificStatus status="Requires data" label="Time-series unavailable" />
         <p>
           This persisted run contains calculation outputs, not compatible
-          x/y samples. No scientific curve is drawn. Independent scalar outputs
-          are shown below without comparing unlike units.
+          x/y samples. No scientific curve is drawn. Scalar results are grouped
+          by their recorded unit; unlike units are never compared.
         </p>
       </div>
       {selected.status === "blocked" ? (
@@ -289,15 +296,36 @@ function ScientificChart({
           <p>Missing inputs: {selected.missing_inputs.join(", ") || "not supplied by this run"}</p>
         </div>
       ) : values.length > 0 ? (
-        <div className="scientific-result-grid">
-          {values.map((result) => (
-            <article key={result.key}>
-              <span>{result.label}</span>
-              <strong>{result.value}</strong>
-              <small>{result.unit}</small>
-            </article>
-          ))}
-        </div>
+        <>
+          {availableUnits.length > 0 && (
+            <label className="scientific-chart__unit-picker">
+              Chart unit
+              <select value={activeUnit} onChange={(event) => setSelectedUnit(event.target.value)}>
+                {availableUnits.map((unit) => <option key={unit} value={unit}>{unit}</option>)}
+              </select>
+            </label>
+          )}
+          {chartValues.length > 0 && (
+            <EngineeringBarChart
+              description={`${selected.calculation_type.replace(/_/g, " ")} results`}
+              unit={activeUnit}
+              data={chartValues.map((result) => ({
+                id: result.key,
+                label: result.label,
+                value: Number(result.value),
+              }))}
+            />
+          )}
+          <div className="scientific-result-grid">
+            {values.map((result) => (
+              <article key={result.key}>
+                <span>{result.label}</span>
+                <strong>{result.value}</strong>
+                <small>{result.unit}</small>
+              </article>
+            ))}
+          </div>
+        </>
       ) : (
         <p>No numeric scalar outputs are available for this run.</p>
       )}
@@ -346,12 +374,45 @@ function SnapshotTable({
   );
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function recordedMeasurement(value: unknown): string {
+  if (!isRecord(value)) return "Not available";
+  const measurement = value.value;
+  if (
+    (typeof measurement !== "number" && typeof measurement !== "string") ||
+    (typeof measurement === "string" && measurement.trim() === "")
+  ) {
+    return "Not available";
+  }
+  const unit = typeof value.unit === "string" && value.unit.trim()
+    ? value.unit.trim()
+    : "unit unavailable";
+  return `${measurement} ${unit}`;
+}
+
 function VisualizationProcessFlow({
   snapshot,
+  scenario,
 }: {
   snapshot: VisualizationSnapshot | null;
+  scenario: ProcessScenario | null;
 }) {
-  const [selected, setSelected] = useState("Feed gas");
+  const [selected, setSelected] = useState("feed");
+  const [flowAnimated, setFlowAnimated] = useState(false);
+  const [reducedMotion, setReducedMotion] = useState(false);
+  useEffect(() => {
+    const preference = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const updatePreference = () => {
+      setReducedMotion(preference.matches);
+      if (preference.matches) setFlowAnimated(false);
+    };
+    updatePreference();
+    preference.addEventListener("change", updatePreference);
+    return () => preference.removeEventListener("change", updatePreference);
+  }, []);
   if (!snapshot) return <div className="process-empty-inline">No visualization snapshot is available.</div>;
   const scenarioIdForExport = snapshot.scenario.id;
 
@@ -363,21 +424,102 @@ function VisualizationProcessFlow({
   const massResults = massRun?.status === "ready" ? massRun.results : {};
   const energyResults = energyRun?.status === "ready" ? energyRun.results : {};
   const equipmentResults = equipmentRun?.status === "ready" ? equipmentRun.results : {};
-
+  const topology = processTopologyFor(scenario?.technology_code);
+  const processConfiguration = isRecord(scenario?.input_snapshot.process_configuration)
+    ? scenario.input_snapshot.process_configuration
+    : {};
+  const processConfigurationName = typeof processConfiguration.name === "string"
+    ? processConfiguration.name
+    : null;
+  const gasStream = isRecord(scenario?.input_snapshot.gas_stream)
+    ? scenario.input_snapshot.gas_stream
+    : {};
+  const gasConditions = isRecord(gasStream.conditions) ? gasStream.conditions : {};
+  const formatResult = (value: unknown, unit: string) => {
+    const number = typeof value === "number" ? value : Number(value);
+    return value !== undefined && value !== null && Number.isFinite(number)
+      ? `${number.toLocaleString(undefined, { maximumSignificantDigits: 5 })} ${unit}`
+      : "Value unavailable";
+  };
+  const gasFlowInput = recordedMeasurement(gasConditions.gas_flow_rate);
+  const feedFlowDetail = gasFlowInput !== "Not available"
+    ? `Recorded flow: ${gasFlowInput}`
+    : `Mass flow: ${formatResult(massResults.total_gas_mass_flow_kg_s, "kg/s")}`;
+  const feedComponents = Array.isArray(gasStream.components)
+    ? gasStream.components.flatMap((component) => {
+      if (!isRecord(component)) return [];
+      const code = typeof component.component_code === "string"
+        ? component.component_code.toUpperCase()
+        : "Component";
+      const value = component.value;
+      if (
+        (typeof value !== "string" && typeof value !== "number") ||
+        (typeof value === "string" && value.trim() === "")
+      ) {
+        return [];
+      }
+      const unit = typeof component.unit === "string" && component.unit.trim()
+        ? ` ${component.unit.trim()}`
+        : "";
+      return [`${code}: ${value}${unit}`];
+    })
+    : [];
+  const capturedFlow = formatResult(captureResults.captured_co2_mass_flow_kg_s, "kg CO₂/s");
   const stages = [
-    { name: "Feed gas", detail: massResults.total_gas_mass_flow_kg_s ? `${massResults.total_gas_mass_flow_kg_s} kg/s` : "Flow not available" },
-    { name: "Adsorber", detail: captureResults.inlet_co2_mass_flow_kg_s ? `${captureResults.inlet_co2_mass_flow_kg_s} kg CO2/s inlet` : "Capture flow not available" },
-    { name: "CO2 capture", detail: captureResults.captured_co2_mass_flow_kg_s ? `${captureResults.captured_co2_mass_flow_kg_s} kg CO2/s` : "Captured flow not available" },
-    { name: "Treated gas", detail: captureResults.outlet_co2_mass_flow_kg_s ? `${captureResults.outlet_co2_mass_flow_kg_s} kg CO2/s outlet` : "Outlet flow not available" },
-    { name: "Regenerator", detail: energyResults.total_sensible_heat_duty_kw ? `${energyResults.total_sensible_heat_duty_kw} kW sensible duty` : "Duty not available" },
-    { name: "CO2-rich outlet", detail: captureResults.captured_co2_mass_flow_kg_s ? `${captureResults.captured_co2_mass_flow_kg_s} kg CO2/s` : "Rich-stream flow not available" },
+    { id: "feed", name: "Feed gas", detail: feedFlowDetail, kind: "gas" as const },
+    ...(topology.equipment.some((equipment) => equipment.id === "pretreatment")
+      ? [{ id: "pretreatment", name: "Gas pretreatment", detail: "Operating values not available", kind: "equipment" as const }]
+      : []),
+    {
+      id: "capture",
+      name: topology.captureUnitLabel,
+      detail: captureRun?.status === "ready" ? `Captured CO₂: ${capturedFlow}` : "Capture result unavailable",
+      kind: "equipment" as const,
+    },
+    {
+      id: "treated",
+      name: topology.treatedGasLabel,
+      detail: `CO₂ outlet: ${formatResult(captureResults.outlet_co2_mass_flow_kg_s, "kg CO₂/s")}`,
+      kind: "gas" as const,
+    },
   ];
+  const mainPositions = stages.length === 4 ? [20, 240, 460, 680] : [130, 370, 610];
+  const captureNodeIndex = stages.findIndex((stage) => stage.id === "capture");
+  const captureNodeX = mainPositions[captureNodeIndex] ?? 370;
+  const recoveryStages = topology.recoveryEquipment
+    .filter((equipment) => equipment.id === "regeneration")
+    .map((equipment) => ({
+      id: equipment.id,
+      name: equipment.label,
+      detail: "Regeneration performance not available",
+      kind: "co2" as const,
+    }));
+  const productStage = {
+    id: "product",
+    name: topology.family === "membrane" ? "CO₂-rich permeate" : "Captured CO₂",
+    detail: captureRun?.status === "ready" ? capturedFlow : "Captured flow unavailable",
+    kind: "co2" as const,
+  };
+  const branchStages = topology.family === "adsorption" || topology.family === "absorption"
+    ? [...recoveryStages, productStage]
+    : topology.family === "membrane"
+      ? [productStage]
+      : captureRun?.status === "ready"
+        ? [productStage]
+        : [];
+  const selectedStage = [...stages, ...branchStages, ...topology.recoveryEquipment
+    .filter((equipment) => equipment.id === "heat")
+    .map((equipment) => ({ id: equipment.id, name: equipment.label, detail: formatResult(energyResults.total_sensible_heat_duty_kw, "kW"), kind: "thermal" as const }))]
+    .find((stage) => stage.id === selected);
+  const detail = selectedStage?.detail ?? "No value available";
 
   function exportCsv() {
+    const exportStages = [...stages, ...branchStages];
     const header = "stage,value,status,source_run\n";
-    const body = stages.map((stage) => {
-      const run = captureRun ?? massRun;
-      return `"${stage.name}","${stage.detail}",${run?.status === "ready" ? "calculated" : "unavailable"},${run?.id ?? ""}`;
+    const body = exportStages.map((stage) => {
+      const sourceRun = stage.id === "feed" ? massRun : captureRun;
+      const status = sourceRun?.status === "ready" ? "calculated" : "unavailable";
+      return `"${stage.name}","${stage.detail}",${status},${sourceRun?.id ?? ""}`;
     }).join("\n");
     const blob = new Blob([header + body], { type: "text/csv;charset=utf-8" });
     const url = URL.createObjectURL(blob);
@@ -388,39 +530,214 @@ function VisualizationProcessFlow({
     URL.revokeObjectURL(url);
   }
 
-  const selectedDetail = stages.find((stage) => stage.name === selected)?.detail ?? "No value available";
+  const nodeWidth = 160;
+  const nodeHeight = 76;
+  const selectedEquipmentId = topology.equipment.find(
+    (equipment) => equipment.label === selectedStage?.name,
+  )?.id;
+  const heatEquipment = topology.recoveryEquipment.find((equipment) => equipment.id === "heat");
+  const selectedRun = selectedStage?.id === "feed"
+    ? massRun
+    : selectedStage?.id === "heat"
+      ? energyRun
+      : selectedStage?.id === "capture" || selectedStage?.id === "product"
+        ? captureRun
+        : undefined;
+
   return (
-    <div className="visualization-process-flow">
+    <div className={`visualization-process-flow${flowAnimated && !reducedMotion ? " visualization-process-flow--animated" : ""}`}>
       <div className="visualization-process-flow__toolbar">
-        <ScientificStatus status={captureRun?.status === "ready" ? "Engineering calculation" : "Requires data"} />
+        <ScientificStatus
+          status={captureRun?.status === "ready" ? "Engineering calculation" : "Requires data"}
+          label={scenario
+            ? `${processConfigurationName ?? topology.family} · ${captureRun?.status === "ready" ? "calculated values" : "values unavailable"}`
+            : "Select a scenario"}
+        />
+        <button
+          type="button"
+          className="button button--secondary"
+          disabled={reducedMotion}
+          aria-pressed={flowAnimated && !reducedMotion}
+          onClick={() => setFlowAnimated((current) => !current)}
+        >
+          {reducedMotion ? "Motion reduced" : flowAnimated ? "Pause flow" : "Animate flow"}
+        </button>
         <button type="button" className="button button--secondary" onClick={exportCsv}>Export process values</button>
       </div>
-      <svg viewBox="0 0 900 310" role="img" aria-label="Steady-state process-flow schematic">
-        {stages.map((stage, index) => (
-          <g key={stage.name} transform={`translate(${index * 150 + 30} 70)`} onClick={() => setSelected(stage.name)} role="button" tabIndex={0}>
-            {index < stages.length - 1 && <line x1="110" y1="70" x2="150" y2="70" className="process-flow-line" />}
-            <rect width="110" height="140" rx="18" className={selected === stage.name ? "process-flow-node process-flow-node--selected" : "process-flow-node"} />
-            <text x="55" y="44" textAnchor="middle" className="process-flow-label">{stage.name}</text>
-            <text x="55" y="78" textAnchor="middle" className="process-flow-value">{stage.detail}</text>
-          </g>
+      <div className="process-flow-legend" aria-label="Stream key">
+        <span><i className="process-flow-legend__line process-flow-legend__line--gas" />Gas stream</span>
+        <span><i className="process-flow-legend__line process-flow-legend__line--co2" />CO₂-rich stream</span>
+        {heatEquipment && <span><i className="process-flow-legend__line process-flow-legend__line--thermal" />Thermal duty</span>}
+        <span className="process-flow-legend__unavailable">Feed temperature and pressure appear on selection when recorded; liquid-stream values are not mapped.</span>
+      </div>
+      <div className="visualization-process-flow__diagram">
+      <svg viewBox="0 0 900 450" role="group" aria-label="Scenario-specific engineering process flow diagram">
+        <defs>
+          <marker id="process-arrow-gas" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+            <path d="M0 0 L8 4 L0 8 Z" />
+          </marker>
+          <marker id="process-arrow-co2" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+            <path d="M0 0 L8 4 L0 8 Z" />
+          </marker>
+          <marker id="process-arrow-thermal" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+            <path d="M0 0 L8 4 L0 8 Z" />
+          </marker>
+        </defs>
+        {stages.slice(0, -1).map((stage, index) => (
+          <line
+            key={`gas-${stage.id}`}
+            x1={(mainPositions[index] ?? 0) + nodeWidth}
+            y1={98}
+            x2={mainPositions[index + 1] ?? 0}
+            y2={98}
+            className="process-flow-line process-flow-line--gas"
+            markerEnd="url(#process-arrow-gas)"
+          />
         ))}
+        {branchStages.length > 0 && (
+          <>
+            <path
+              d={`M ${captureNodeX + nodeWidth / 2} ${98 + nodeHeight / 2} V 210 H 440 V 244`}
+              className="process-flow-line process-flow-line--co2"
+              markerEnd="url(#process-arrow-co2)"
+            />
+            {branchStages.slice(0, -1).map((stage, index) => (
+              <line
+                key={`co2-${stage.id}`}
+                x1={440 + index * 240 + nodeWidth / 2}
+                y1={282}
+                x2={440 + (index + 1) * 240}
+                y2={282}
+                className="process-flow-line process-flow-line--co2"
+                markerEnd="url(#process-arrow-co2)"
+              />
+            ))}
+          </>
+        )}
+        {stages.map((stage, index) => {
+          const x = mainPositions[index] ?? 0;
+          return (
+            <g
+              key={stage.id}
+              transform={`translate(${x} 60)`}
+              onClick={() => setSelected(stage.id)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" || event.key === " ") {
+                  event.preventDefault();
+                  setSelected(stage.id);
+                }
+              }}
+              role="button"
+              aria-label={`${stage.name}: ${stage.detail}`}
+              aria-pressed={selected === stage.id}
+              tabIndex={0}
+            >
+              <rect
+                width={nodeWidth}
+                height={nodeHeight}
+                rx="12"
+                className={`process-flow-node process-flow-node--${stage.kind}${selected === stage.id ? " process-flow-node--selected" : ""}`}
+              />
+              <text x={nodeWidth / 2} y="30" textAnchor="middle" className="process-flow-label">{stage.name}</text>
+              <text x={nodeWidth / 2} y="53" textAnchor="middle" className="process-flow-value">{stage.detail}</text>
+            </g>
+          );
+        })}
+        {branchStages.map((stage, index) => {
+          const x = 360 + index * 240;
+          return (
+            <g
+              key={stage.id}
+              transform={`translate(${x} 244)`}
+              onClick={() => setSelected(stage.id)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" || event.key === " ") {
+                  event.preventDefault();
+                  setSelected(stage.id);
+                }
+              }}
+              role="button"
+              aria-label={`${stage.name}: ${stage.detail}`}
+              aria-pressed={selected === stage.id}
+              tabIndex={0}
+            >
+              <rect
+                width={nodeWidth}
+                height={nodeHeight}
+                rx="12"
+                className={`process-flow-node process-flow-node--${stage.kind}${selected === stage.id ? " process-flow-node--selected" : ""}`}
+              />
+              <text x={nodeWidth / 2} y="30" textAnchor="middle" className="process-flow-label">{stage.name}</text>
+              <text x={nodeWidth / 2} y="53" textAnchor="middle" className="process-flow-value">{stage.detail}</text>
+            </g>
+          );
+        })}
+        {heatEquipment && (
+          <>
+            <line
+              x1="440"
+              y1="320"
+              x2="440"
+              y2="356"
+              className="process-flow-line process-flow-line--thermal"
+              markerEnd="url(#process-arrow-thermal)"
+            />
+            <g
+              transform="translate(360 356)"
+              onClick={() => setSelected(heatEquipment.id)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" || event.key === " ") {
+                  event.preventDefault();
+                  setSelected(heatEquipment.id);
+                }
+              }}
+              role="button"
+              aria-label={`${heatEquipment.label}: ${formatResult(energyResults.total_sensible_heat_duty_kw, "kW")}`}
+              aria-pressed={selected === heatEquipment.id}
+              tabIndex={0}
+            >
+              <rect
+                width={nodeWidth}
+                height={nodeHeight}
+                rx="12"
+                className={`process-flow-node process-flow-node--thermal${selected === heatEquipment.id ? " process-flow-node--selected" : ""}`}
+              />
+              <text x={nodeWidth / 2} y="30" textAnchor="middle" className="process-flow-label">{heatEquipment.label}</text>
+              <text x={nodeWidth / 2} y="53" textAnchor="middle" className="process-flow-value">{formatResult(energyResults.total_sensible_heat_duty_kw, "kW")}</text>
+            </g>
+          </>
+        )}
       </svg>
+      </div>
       <aside className="visualization-process-flow__detail">
-        <ScientificStatus status="Engineering calculation" label={selected} />
-        <h3>{selected}</h3>
-        <p>{selectedDetail}</p>
-        {selected === "Adsorber" && Object.keys(equipmentResults).length > 0 && (
+        <ScientificStatus
+          status={selectedRun?.status === "ready" ? "Engineering calculation" : "Requires data"}
+          label={selectedStage?.name ?? selected}
+        />
+        <h3>{selectedStage?.name ?? selected}</h3>
+        <p>{detail}</p>
+        {selectedEquipmentId && Object.keys(equipmentResults).length > 0 && (
           <pre>{JSON.stringify(equipmentResults, null, 2)}</pre>
         )}
         <dl>
+          {selected === "feed" && (
+            <>
+              <dt>Feed temperature</dt>
+              <dd>{recordedMeasurement(gasConditions.operating_temperature)}</dd>
+              <dt>Feed pressure</dt>
+              <dd>{recordedMeasurement(gasConditions.total_pressure)}</dd>
+              <dt>CO₂ partial pressure</dt>
+              <dd>{recordedMeasurement(gasConditions.co2_partial_pressure)}</dd>
+              <dt>Recorded composition</dt>
+              <dd>{feedComponents.join("; ") || "Not available"} · {typeof gasStream.composition_basis === "string" ? gasStream.composition_basis : "basis unavailable"} basis</dd>
+            </>
+          )}
           <dt>Mass closure</dt>
-          <dd>{typeof massResults.closure_absolute === "string" || typeof massResults.closure_absolute === "number"
-            ? String(massResults.closure_absolute)
-            : massRun?.missing_inputs.join(", ") || "Not available"}</dd>
+          <dd>{formatResult(massResults.closure_absolute, "fraction")}</dd>
           <dt>Calculation runs</dt>
           <dd>{snapshot.engineering.length ? snapshot.engineering.map((run) => run.calculation_type).join(", ") : "None"}</dd>
           <dt>Limitation</dt>
-          <dd>This is a steady-state schematic. Compression, transport, and storage are not modeled unless corresponding verified inputs and runs exist.</dd>
+          <dd>Steady-state schematic. No compression, transport, storage, temperature, pressure, or liquid flow is inferred. Only values from ready persisted runs are displayed.</dd>
         </dl>
       </aside>
     </div>
@@ -465,7 +782,7 @@ function OptimizationAndEconomicsView({
   });
   return (
     <div className="visualization-analytics-grid">
-      <SnapshotTable title="AI model governance" rows={mlRows} empty="No persisted training/evaluation runs exist. Predictive metrics remain unavailable." />
+      <SnapshotTable title="Model governance" rows={mlRows} empty="No predictive model or training workflow is active." />
       <SnapshotTable title="Optimization runs" rows={optimizationRows} empty="No persisted optimization runs exist for this scenario." />
       <SnapshotTable title="Sensitivity / uncertainty runs" rows={uncertaintyRows} empty="No persisted uncertainty runs exist for this project." />
       <SnapshotTable title="Techno-economic runs" rows={teaRows} empty="No persisted TEA runs exist for this scenario." />
@@ -487,24 +804,22 @@ export default function ScientificWorkspace({
   activeScenarioId: string | null;
   onSelectActiveScenario: (projectId: string, scenarioId: string | null) => void;
 }) {
-  const [activeModule, setActiveModule] = useState<ModuleId>("molecular");
-  const [visualizationMode, setVisualizationMode] = useState<VisualizationMode>("demonstration");
+  const [activeModule, setActiveModule] = useState<ModuleId>("process");
+  const [visualizationMode, setVisualizationMode] = useState<VisualizationMode>("engineering");
   const [scenarios, setScenarios] = useState<ProcessScenario[]>([]);
   const [scenarioListProjectId, setScenarioListProjectId] = useState<string | null>(null);
   const [scenarioId, setScenarioId] = useState("");
   const [runs, setRuns] = useState<CalculationRun[]>([]);
   const [snapshot, setSnapshot] = useState<VisualizationSnapshot | null>(null);
+  const [processSynthesis, setProcessSynthesis] = useState<ProcessSynthesisRun | null>(null);
   const [snapshotLoading, setSnapshotLoading] = useState(false);
   const [snapshotRefreshKey, setSnapshotRefreshKey] = useState(0);
-  const [selectedEquipment, setSelectedEquipment] = useState("Adsorber");
-  const [processResetKey, setProcessResetKey] = useState(0);
-  const [showProcessEquipment, setShowProcessEquipment] = useState(true);
-  const [showProcessStreams, setShowProcessStreams] = useState(true);
   const [presentation, setPresentation] = useState(false);
   const [presentationSection, setPresentationSection] = useState(0);
   const [presentationStartSection, setPresentationStartSection] = useState(0);
   const [loading, setLoading] = useState(false);
   const [runsLoading, setRunsLoading] = useState(false);
+  const [calculationRunning, setCalculationRunning] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const presentationDialogRef = useRef<HTMLDivElement>(null);
@@ -569,9 +884,40 @@ export default function ScientificWorkspace({
     }
   }
 
+  async function runLiveEngineeringCalculations() {
+    if (!selectedProjectId || !scenarioId) return;
+    setCalculationRunning(true);
+    setError(null);
+    try {
+      await runEngineeringCalculation(
+        selectedProjectId,
+        scenarioId,
+        "phase1_integrity_chain",
+      );
+      await runEngineeringCalculation(
+        selectedProjectId,
+        scenarioId,
+        "equipment_sizing",
+        {},
+      );
+      await runEngineeringCalculation(
+        selectedProjectId,
+        scenarioId,
+        "phase4_engineering_tea",
+        {},
+      );
+      setRuns(await listEngineeringCalculations(selectedProjectId, scenarioId));
+    } catch (calculationError) {
+      setError(getApiErrorMessage(calculationError));
+    } finally {
+      setCalculationRunning(false);
+    }
+  }
+
   useEffect(() => {
     if (!selectedProjectId || !scenarioId) {
       setRuns([]);
+      setProcessSynthesis(null);
       setRunsLoading(false);
       return;
     }
@@ -582,11 +928,13 @@ export default function ScientificWorkspace({
     Promise.all([
       listEngineeringCalculations(selectedProjectId, scenarioId),
       getVisualizationSnapshot(selectedProjectId, scenarioId),
+      getProcessSynthesis(selectedProjectId, scenarioId).catch(() => null),
     ])
-      .then(([rows, snapshotValue]) => {
+      .then(([rows, snapshotValue, synthesisValue]) => {
         if (active) {
           setRuns(rows);
           setSnapshot(snapshotValue);
+          setProcessSynthesis(synthesisValue);
         }
       })
       .catch((loadError) => {
@@ -684,7 +1032,7 @@ export default function ScientificWorkspace({
 
   function changeVisualizationMode(mode: VisualizationMode) {
     setVisualizationMode(mode);
-    setActiveModule(mode === "demonstration" ? "molecular" : "graphs");
+    setActiveModule(mode === "demonstration" ? "molecular" : "process");
   }
 
   function renderActiveModule() {
@@ -701,75 +1049,28 @@ export default function ScientificWorkspace({
     }
     if (activeModule === "chemical") return <ChemicalExplorer />;
     if (activeModule === "graphs") return <ScientificChart runs={runs} loading={runsLoading} />;
-    if (activeModule === "processflow") return <VisualizationProcessFlow snapshot={snapshot} />;
+    if (activeModule === "processflow") {
+      return <VisualizationProcessFlow snapshot={snapshot} scenario={activeScenario} />;
+    }
     if (activeModule === "optimization") return <OptimizationAndEconomicsView snapshot={snapshot} />;
     if (activeModule === "economics") return <OptimizationAndEconomicsView snapshot={snapshot} />;
     if (activeModule === "carbon") return <OptimizationAndEconomicsView snapshot={snapshot} />;
     if (activeModule === "process") {
+      const currentSynthesis = processSynthesis && !processSynthesis.is_stale
+        ? processSynthesis
+        : null;
       return (
         <div className="process-explorer">
-          <div>
-            <div className="process-scene-controls">
-              <button type="button" className="button button--secondary" onClick={() => setProcessResetKey((value) => value + 1)}>Reset camera</button>
-              <label><input type="checkbox" checked={showProcessEquipment} onChange={(event) => setShowProcessEquipment(event.target.checked)} /> Equipment</label>
-              <label><input type="checkbox" checked={showProcessStreams} onChange={(event) => setShowProcessStreams(event.target.checked)} /> Streams</label>
-            </div>
-            <ProcessScene
-              selectedEquipment={selectedEquipment}
-              onSelectEquipment={setSelectedEquipment}
-              resetKey={processResetKey}
-              showEquipment={showProcessEquipment}
-              showStreams={showProcessStreams}
-            />
-          </div>
-          <aside className="process-explorer__panel">
-            <ScientificStatus status="Illustrative" />
-            <h3>{selectedEquipment}</h3>
-            <p>{equipmentDescriptions[selectedEquipment]}</p>
-            <p>
-              Schematic equipment role only. No dimensions, pressure drop,
-              residence time, heat duty, or validated performance are assumed.
+          {currentSynthesis?.equipment.length
+            ? <PresentationPlant3D key={currentSynthesis.id} model={currentSynthesis} />
+            : <div className="process-empty-inline">
+                Not available for the selected scenario: {processSynthesis?.stale_reason ?? processSynthesis?.missing_inputs.join(" · ") ?? "no current persisted process synthesis with equipment records exists."}
+              </div>}
+          {currentSynthesis && (
+            <p className="process-empty-inline">
+              {currentSynthesis.equipment.length} persisted equipment records · {currentSynthesis.streams.length} persisted streams · {currentSynthesis.status.replace(/_/g, " ")}
             </p>
-            <dl>
-              <dt>Process streams</dt>
-              <dd>Not configured for this schematic; particle motion does not represent a calculated flow.</dd>
-              <dt>Available inputs</dt>
-              <dd>Project and scenario snapshots can be inspected in Interactive Process Exploration; equipment-specific mapping is unavailable.</dd>
-              <dt>Available calculation results</dt>
-              <dd>{runsLoading
-                ? "Loading persisted calculation runs…"
-                : runs.length
-                    ? `${runs.length} persisted run(s) are available; latest equipment/scenario values are available in the process-flow tab.`
-                  : "No persisted runs are available for the selected scenario."}
-              </dd>
-            </dl>
-            <div className="process-equipment-options" role="group" aria-label="Select process equipment">
-              {["Adsorber", "Regenerator", "Heat Exchanger"].map((equipment) => (
-                <button
-                  key={equipment}
-                  type="button"
-                  className={selectedEquipment === equipment ? "active" : ""}
-                  aria-pressed={selectedEquipment === equipment}
-                  onClick={() => setSelectedEquipment(equipment)}
-                >
-                  {equipment}
-                </button>
-              ))}
-            </div>
-            {activeScenario && (
-              <dl>
-                <dt>Scenario</dt>
-                <dd>{activeScenario.name}</dd>
-                <dt>Missing inputs</dt>
-                <dd>{activeScenario.validation_report.missing_inputs.join(", ") || "None reported"}</dd>
-                <dt>Exploration mode</dt>
-                <dd>Read-only; no inputs are saved and no calculation is triggered.</dd>
-              </dl>
-            )}
-            {!activeScenario && (
-              <p>Select a project and scenario above to inspect available inputs and missing-input status.</p>
-            )}
-          </aside>
+          )}
         </div>
       );
     }
@@ -797,6 +1098,69 @@ export default function ScientificWorkspace({
         </div>
         {activeScenario ? (
           <div className="interactive-process-explorer__grid">
+            <article>
+              <ScientificStatus status="Engineering calculation" />
+              <h3>Phase 1–4 calculation chain</h3>
+              <p>Uses backend calculation APIs; missing inputs are reported rather than replaced.</p>
+              <button
+                type="button"
+                className="process-primary-button"
+                onClick={() => void runLiveEngineeringCalculations()}
+                disabled={calculationRunning}
+              >
+                {calculationRunning ? "Running engineering calculations…" : "Run live engineering calculations"}
+              </button>
+            </article>
+            {[
+              "phase1_integrity_chain",
+              "equipment_sizing",
+              "phase4_engineering_tea",
+            ].map((calculationType) => {
+              const run = runs.find((item) => item.calculation_type === calculationType);
+              return (
+                <article key={calculationType}>
+                  <ScientificStatus
+                    status={
+                      run?.status === "ready"
+                        ? "Engineering calculation"
+                        : run
+                          ? "Unavailable"
+                          : "Requires data"
+                    }
+                  />
+                  <h3>{calculationType.replace(/_/g, " ")}</h3>
+                  {!run ? (
+                    <p>Run the live calculation chain to populate this result.</p>
+                  ) : run.status === "blocked" ? (
+                    <p>Missing: {run.missing_inputs.join(", ") || "Not reported"}</p>
+                  ) : (
+                    <>
+                      {extractScalarResults(
+                        run.results,
+                        typeof run.results.currency === "string" ? run.results.currency : undefined,
+                      ).slice(0, 14).map((result) => (
+                        <p key={result.key}>
+                          {result.label}: {result.value} {result.unit}
+                        </p>
+                      ))}
+                    </>
+                  )}
+                  {run && (
+                    <>
+                      <p>Version: {run.calculation_version}</p>
+                      {run.sources.length > 0 && (
+                        <p>
+                          Sources: {run.sources.map((source) =>
+                            String(source.reference ?? source.source_id ?? "Source unavailable")
+                          ).join("; ")}
+                        </p>
+                      )}
+                      {run.warnings.length > 0 && <p>Warnings: {run.warnings.join(" ")}</p>}
+                    </>
+                  )}
+                </article>
+              );
+            })}
             <article>
               <ScientificStatus status="Available" label="Project inputs" />
               <h3>Scenario inputs</h3>
@@ -839,7 +1203,13 @@ export default function ScientificWorkspace({
       </div>
     );
     if (index === 5) return <ScientificChart runs={runs} loading={runsLoading} />;
-    if (index === 6) return <ProcessScene selectedEquipment={selectedEquipment} onSelectEquipment={setSelectedEquipment} />;
+    if (index === 6) {
+      return (
+        processSynthesis && !processSynthesis.is_stale && processSynthesis.equipment.length
+          ? <PresentationPlant3D key={processSynthesis.id} model={processSynthesis} />
+          : <p className="process-empty-inline">Not available: no current persisted process synthesis exists for this project and scenario.</p>
+      );
+    }
     if (index === 7) {
       return (
         <div className="presentation-data">
@@ -920,7 +1290,7 @@ export default function ScientificWorkspace({
     return (
       <div className="presentation-panel">
         <ScientificStatus status="Available" />
-        <h2>CARBONWISE AI</h2>
+        <h2>CARBONWISE</h2>
         <p>Scientific data infrastructure, owner-scoped process exploration, transparent engineering calculations, and evidence-based visualization.</p>
       </div>
     );

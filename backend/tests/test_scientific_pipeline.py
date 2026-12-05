@@ -328,6 +328,64 @@ def test_xlsx_formula_is_preserved_and_not_imported_as_measurement(scientific_cl
     assert "Formula-backed" in imported.json()["detail"]
 
 
+def test_processing_multisheet_workbook_requires_and_uses_selected_worksheet(
+    scientific_client: TestClient,
+    scientific_context,
+):
+    csrf_token = _register_and_login(scientific_client, "sheet-selection@example.com")
+    project_id = _create_project(scientific_client, csrf_token, "Worksheet selection")
+    workbook = Workbook()
+    workbook.active.title = "Plant_Flue_Gas"
+    workbook.active.append(["flow", "unit"])
+    workbook.active.append([100000, "Nm3/hour"])
+    energy = workbook.create_sheet("Energy_Utilities")
+    energy.append(["duty", "unit"])
+    energy.append([3.5, "GJ/t CO2 captured"])
+    buffer = BytesIO()
+    workbook.save(buffer)
+    workbook.close()
+    uploaded = scientific_client.post(
+        f"/api/projects/{project_id}/datasets",
+        headers={"X-CSRF-Token": csrf_token},
+        files={"file": ("multiple-sheets.xlsx", buffer.getvalue(), "application/octet-stream")},
+    )
+    assert uploaded.status_code == 201
+    dataset_id = uploaded.json()["id"]
+    endpoint = f"/api/projects/{project_id}/datasets/{dataset_id}/processing-versions"
+
+    missing_selection = scientific_client.post(
+        endpoint,
+        headers={"X-CSRF-Token": csrf_token},
+        json={"mappings": []},
+    )
+    assert missing_selection.status_code == 422
+    assert "select a worksheet" in missing_selection.json()["detail"].casefold()
+
+    processed_response = scientific_client.post(
+        endpoint,
+        headers={"X-CSRF-Token": csrf_token},
+        json={"mappings": [], "sheet_name": "Energy_Utilities"},
+    )
+    assert processed_response.status_code == 201
+    processed = processed_response.json()
+    report = scientific_client.get(
+        f"/api/processed-datasets/{processed['id']}/validation-report"
+    ).json()["report"]
+    assert report["source"]["sheet_name"] == "Energy_Utilities"
+    assert report["row_count"] == 1
+    with scientific_context[1]() as session:
+        record = session.get(ProcessedDataset, UUID(processed["id"]))
+        assert record is not None
+        artifact = (
+            scientific_context[2].dataset_storage_dir
+            / "processed"
+            / record.artifact_filename
+        )
+        lines = [json.loads(line) for line in artifact.read_text(encoding="utf-8").splitlines()]
+    assert lines[0]["sheet_name"] == "Energy_Utilities"
+    assert lines[1]["values"] == [3.5, "GJ/t CO2 captured"]
+
+
 def test_material_crud_keeps_versions_and_warns_about_missing_units(scientific_client: TestClient):
     csrf_token = _register_and_login(scientific_client, "material-owner@example.com")
     project_id = _create_project(scientific_client, csrf_token, "Material test")
@@ -403,6 +461,42 @@ def test_material_crud_keeps_versions_and_warns_about_missing_units(scientific_c
     )
     assert deleted.status_code == 204
     assert scientific_client.get(f"/api/materials/{material['id']}").status_code == 404
+
+
+def test_material_retrieval_preserves_engineering_assumption_classification(
+    scientific_client: TestClient,
+):
+    csrf_token = _register_and_login(scientific_client, "material-assumption@example.com")
+    project_id = _create_project(scientific_client, csrf_token, "Assumption material")
+    created = scientific_client.post(
+        f"/api/projects/{project_id}/materials",
+        headers={"X-CSRF-Token": csrf_token},
+        json={
+            "name": "Imported illustrative material",
+            "properties": [
+                {
+                    "label": "Working capacity",
+                    "value": "1.2",
+                    "is_quantitative": True,
+                    "unit": "mmol CO2/g",
+                    "unit_source": "Workbook",
+                    "classification": "engineering_assumption",
+                    "provenance": "Illustrative assumption, not verified sample data",
+                }
+            ],
+        },
+    )
+    assert created.status_code == 201, created.text
+
+    listed = scientific_client.get(f"/api/projects/{project_id}/materials")
+    assert listed.status_code == 200, listed.text
+    property_value = listed.json()[0]["properties"][0]
+    assert property_value["classification"] == "engineering_assumption"
+    assert property_value["provenance"] == "Illustrative assumption, not verified sample data"
+
+    retrieved = scientific_client.get(f"/api/materials/{created.json()['id']}")
+    assert retrieved.status_code == 200, retrieved.text
+    assert retrieved.json()["properties"][0] == property_value
 
 
 def test_prediction_is_unavailable_and_approval_stays_blocked(scientific_client, scientific_context):

@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+import hashlib
 import re
 import json
 from typing import Any
@@ -13,7 +14,9 @@ from backend.app.api.deps import get_current_user
 from backend.app.db.session import get_session
 from backend.app.models.dataset import Dataset
 from backend.app.models.engineering import CalculationRun
+from backend.app.models.engineering_reference import EngineeringReferenceRecord
 from backend.app.models.pipeline import MaterialRecord, ProcessedDataset
+from backend.app.models.phase3 import MP3CarbonRun, MP3EnergyRun, MP3TEARun
 from backend.app.models.process_design import (
     CaptureTechnologyRegistry,
     GasStream,
@@ -24,6 +27,7 @@ from backend.app.models.process_design import (
     ProcessSource,
 )
 from backend.app.models.project import Project
+from backend.app.models.technology_screening import TechnologyScreeningRun
 from backend.app.models.user import User
 from backend.app.schemas.process_design import (
     AcquisitionTemplateImport,
@@ -47,6 +51,19 @@ from backend.app.schemas.process_design import (
     ProcessScenarioRead,
     ProcessSourceCreate,
     ProcessSourceRead,
+    ScenarioGenerationRequest,
+)
+from backend.app.services.engineering import calculate_engineering
+from backend.app.services.engineering_data_access import (
+    build_project_engineering_basis,
+    eligible_imported_phase3_defaults,
+    enrich_scenario_snapshot,
+    project_engineering_snapshot,
+)
+from backend.app.services.phase3 import (
+    calculate_carbon_accounting_phase3,
+    calculate_energy_phase3,
+    calculate_tea,
 )
 from backend.app.services.process_design import (
     gas_stream_validation_warnings,
@@ -63,6 +80,7 @@ from backend.app.services.scientific_pipeline import (
     ScientificPipelineError,
     read_processed_row,
 )
+from backend.app.services.technology_screening import screen_technology_options
 
 router = APIRouter(tags=["process-design"])
 
@@ -271,7 +289,15 @@ def _reference_case_read(
     )
 
 
-def _scenario_read(scenario: ProcessScenario) -> ProcessScenarioRead:
+def _scenario_read(
+    scenario: ProcessScenario,
+    basis: dict[str, Any] | None = None,
+) -> ProcessScenarioRead:
+    snapshot = (
+        enrich_scenario_snapshot(scenario.input_snapshot, basis)
+        if basis is not None
+        else scenario.input_snapshot
+    )
     return ProcessScenarioRead(
         id=scenario.id,
         project_id=scenario.project_id,
@@ -284,7 +310,7 @@ def _scenario_read(scenario: ProcessScenario) -> ProcessScenarioRead:
         material_id=scenario.material_id,
         name=scenario.name,
         status=scenario.status,
-        input_snapshot=scenario.input_snapshot,
+        input_snapshot=snapshot,
         validation_report=scenario.validation_report,
         created_at=scenario.created_at.isoformat(),
         updated_at=scenario.updated_at.isoformat(),
@@ -1127,7 +1153,861 @@ def list_scenarios(
         )
         .order_by(ProcessScenario.updated_at.desc())
     )
-    return [_scenario_read(scenario) for scenario in scenarios]
+    basis = build_project_engineering_basis(session, project_id, user.id)
+    return [_scenario_read(scenario, basis) for scenario in scenarios]
+
+
+def _technology_reference_rows(session: Session) -> list[dict[str, Any]]:
+    records = session.scalars(
+        select(EngineeringReferenceRecord)
+        .where(
+            EngineeringReferenceRecord.source_filename == "Technology_Reference_Data-v2.xlsx",
+            EngineeringReferenceRecord.worksheet_name == "Capture_Technologies",
+            EngineeringReferenceRecord.is_current.is_(True),
+        )
+        .order_by(EngineeringReferenceRecord.source_row_number)
+    )
+    return [
+        {
+            "id": record.id,
+            "source_filename": record.source_filename,
+            "workbook_sha256": record.workbook_sha256,
+            "worksheet_name": record.worksheet_name,
+            "source_row_number": record.source_row_number,
+            "column_names": record.column_names,
+            "raw_values": record.raw_values,
+            "review_status": record.review_status,
+        }
+        for record in records
+    ]
+
+
+def _solvent_reference_rows(session: Session) -> list[dict[str, Any]]:
+    records = session.scalars(
+        select(EngineeringReferenceRecord)
+        .where(
+            EngineeringReferenceRecord.source_filename == "Technology_Reference_Data-v2.xlsx",
+            EngineeringReferenceRecord.worksheet_name == "Solvent_Properties",
+            EngineeringReferenceRecord.is_current.is_(True),
+        )
+        .order_by(EngineeringReferenceRecord.source_row_number)
+    )
+    return [
+        {
+            "id": record.id,
+            "source_filename": record.source_filename,
+            "workbook_sha256": record.workbook_sha256,
+            "worksheet_name": record.worksheet_name,
+            "source_row_number": record.source_row_number,
+            "column_names": record.column_names,
+            "raw_values": record.raw_values,
+            "review_status": record.review_status,
+        }
+        for record in records
+    ]
+
+
+def _screening_context(
+    session: Session,
+    project_id: UUID,
+    owner_id: UUID,
+    scenario_id: UUID | None,
+) -> tuple[ProcessScenario | None, ProcessSource | None, GasStream | None, list[dict[str, Any]]]:
+    scenario = None
+    if scenario_id is not None:
+        scenario = session.scalar(
+            select(ProcessScenario).where(
+                ProcessScenario.id == scenario_id,
+                ProcessScenario.project_id == project_id,
+                ProcessScenario.owner_id == owner_id,
+            )
+        )
+        if scenario is None:
+            raise _not_found("Scenario")
+        stream_id = scenario.gas_stream_id
+    else:
+        stream_id = None
+
+    stream = (
+        session.scalar(
+            select(GasStream).where(
+                GasStream.id == stream_id,
+                GasStream.project_id == project_id,
+                GasStream.owner_id == owner_id,
+            )
+        )
+        if stream_id is not None
+        else session.scalar(
+            select(GasStream)
+            .where(
+                GasStream.project_id == project_id,
+                GasStream.owner_id == owner_id,
+            )
+            .order_by(GasStream.updated_at.desc())
+            .limit(1)
+        )
+    )
+    if scenario is None and stream is not None:
+        scenario = session.scalar(
+            select(ProcessScenario)
+            .where(
+                ProcessScenario.project_id == project_id,
+                ProcessScenario.owner_id == owner_id,
+                ProcessScenario.gas_stream_id == stream.id,
+            )
+            .order_by(ProcessScenario.updated_at.desc())
+            .limit(1)
+        )
+
+    source_id = (
+        scenario.source_id if scenario is not None and scenario.source_id is not None
+        else stream.source_id if stream is not None
+        else None
+    )
+    source = (
+        session.scalar(
+            select(ProcessSource).where(
+                ProcessSource.id == source_id,
+                ProcessSource.project_id == project_id,
+                ProcessSource.owner_id == owner_id,
+            )
+        )
+        if source_id is not None
+        else None
+    )
+    return scenario, source, stream, _technology_reference_rows(session)
+
+
+def _screen_project_technologies(
+    session: Session,
+    project_id: UUID,
+    owner_id: UUID,
+    scenario_id: UUID | None,
+) -> tuple[
+    ProcessScenario | None,
+    ProcessSource | None,
+    GasStream | None,
+    list[dict[str, Any]],
+    dict[str, Any],
+]:
+    scenario, source, stream, reference_rows = _screening_context(
+        session, project_id, owner_id, scenario_id
+    )
+    basis = build_project_engineering_basis(session, project_id, owner_id)
+    basis_snapshot = project_engineering_snapshot(basis)
+    industry_code = stream.industry_code if stream is not None else None
+    if industry_code is None:
+        industry = next(
+            (
+                item for item in basis_snapshot["resolved_inputs"]
+                if item["parameter"] == "industry" and item["scope"] == "project"
+            ),
+            None,
+        )
+        industry_name = str(industry.get("raw_value") or "").casefold() if industry else ""
+        industries = session.scalars(select(IndustryRegistry))
+        industry_code = next(
+            (
+                item.code for item in industries
+                if item.code.casefold() == industry_name
+                or item.name.casefold() == industry_name
+            ),
+            "",
+        )
+    components = list(stream.components) if stream is not None else []
+    if not components:
+        component_codes = {
+            "co2_mole_fraction": "co2",
+            "nitrogen_mole_fraction": "n2",
+            "oxygen_mole_fraction": "o2",
+            "water_mole_fraction": "h2o",
+            "so2_concentration": "so2",
+            "sox_concentration": "sox",
+            "nox_concentration": "nox",
+        }
+        for item in basis_snapshot["resolved_inputs"]:
+            component_code = component_codes.get(item["parameter"])
+            if component_code is None or item["normalized_value"] is None:
+                continue
+            components.append({
+                "component_code": component_code,
+                "value": str(item["normalized_value"]),
+                "unit": item["normalized_unit"],
+                "data_classification": item["classification"],
+                "verification_status": item.get("verification_status"),
+                "source_references": item.get("source_references", []),
+            })
+    source_name = source.name if source else None
+    source_category = source.source_category if source else None
+    if source_name is None:
+        source_description = next(
+            (
+                item.get("raw_value") for item in basis_snapshot["resolved_inputs"]
+                if item["parameter"] == "source_description" and item["scope"] == "project"
+            ),
+            None,
+        )
+        source_name = str(source_description) if source_description is not None else None
+    gas_stream_name = stream.name if stream else None
+    if gas_stream_name is None:
+        stream_name = next(
+            (
+                item.get("raw_value") for item in basis_snapshot["resolved_inputs"]
+                if item["parameter"] == "stream_name" and item["scope"] == "project"
+            ),
+            None,
+        )
+        gas_stream_name = str(stream_name) if stream_name is not None else None
+    process_context_parameters = {
+        "gas_flow_rate",
+        "normal_gas_flow_rate",
+        "actual_gas_flow_rate",
+        "co2_mole_fraction",
+        "gas_temperature",
+        "gas_pressure",
+        "flow_reference_temperature",
+        "flow_reference_pressure",
+        "relative_humidity",
+        "annual_production",
+        "operating_hours_per_year",
+    }
+    project_process_conditions = [
+        item for item in basis_snapshot["resolved_inputs"]
+        if item["parameter"] in process_context_parameters
+        and (
+            item["scope"] == "project"
+            or (
+                stream is not None
+                and str(item["scope"]).casefold() == stream.name.casefold()
+            )
+        )
+    ]
+    stream_condition_parameters = {
+        "gas_flow_rate": "gas_flow_rate",
+        "operating_temperature": "gas_temperature",
+        "total_pressure": "gas_pressure",
+        "co2_partial_pressure": "co2_partial_pressure",
+        "humidity": "relative_humidity",
+    }
+    if stream is not None:
+        for key, parameter in stream_condition_parameters.items():
+            value = stream.conditions.get(key)
+            if not isinstance(value, dict) or value.get("value") is None:
+                continue
+            project_process_conditions.append({
+                "parameter": parameter,
+                "value": value["value"],
+                "unit": value.get("unit"),
+                "normalized_value": None,
+                "normalized_unit": None,
+                "classification": value.get("data_classification"),
+                "verification_status": value.get("verification_status"),
+                "pressure_basis": (
+                    "absolute"
+                    if "absolute" in str(value.get("basis") or "").casefold()
+                    else None
+                ),
+                "source_references": [{
+                    "source_reference": value.get("source_reference"),
+                    "unit_source": value.get("unit_source"),
+                }],
+            })
+    candidates = screen_technology_options(
+        reference_rows,
+        material_reference_records=_solvent_reference_rows(session),
+        industry_code=industry_code or "",
+        source_name=source_name,
+        source_category=source_category,
+        gas_stream_name=gas_stream_name,
+        components=components,
+        project_process_conditions=project_process_conditions,
+    )
+    return scenario, source, stream, candidates, basis
+
+
+@router.get(
+    "/projects/{project_id}/technology-screening",
+)
+def technology_screening(
+    project_id: UUID,
+    scenario_id: UUID | None = None,
+    session: Session = Depends(get_session),
+    user: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    _owned_project(session, project_id, user.id)
+    query = select(TechnologyScreeningRun).where(
+        TechnologyScreeningRun.project_id == project_id,
+        TechnologyScreeningRun.owner_id == user.id,
+    )
+    if scenario_id is not None:
+        query = query.where(TechnologyScreeningRun.scenario_id == scenario_id)
+    screening_run = session.scalar(
+        query.order_by(TechnologyScreeningRun.created_at.desc()).limit(1)
+    )
+    if screening_run is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No persisted technology screening exists for this project and scenario. Run screening first.",
+        )
+    return {
+        **screening_run.result,
+        "screening_run_id": str(screening_run.id),
+        "basis_revision": screening_run.basis_revision,
+        "input_hash": screening_run.input_hash,
+        "stale": screening_run.is_stale,
+        "stale_reason": screening_run.stale_reason,
+        "created_at": screening_run.created_at.isoformat(),
+    }
+
+
+def _technology_screening_payload(
+    project_id: UUID,
+    scenario: ProcessScenario | None,
+    source: ProcessSource | None,
+    stream: GasStream | None,
+    candidates: list[dict[str, Any]],
+    basis: dict[str, Any],
+) -> dict[str, Any]:
+    basis_snapshot = project_engineering_snapshot(basis)
+    missing_information = list(basis["module_gaps"].get("technology_screening", []))
+    if stream is None:
+        missing_information.append(
+            "No complete persisted project gas stream is available for scenario generation."
+        )
+    if not candidates:
+        missing_information.append("No current technology reference rows are available.")
+
+    major_retrofit_alternatives = [
+        item
+        for item in candidates
+        if item["comparison_scope"] == "major_plant_modification"
+    ]
+    primary_candidates = [
+        item
+        for item in candidates
+        if item["comparison_scope"] == "primary_post_combustion"
+    ]
+    out_of_scope_alternatives = [
+        item
+        for item in candidates
+        if item["comparison_scope"] not in {
+            "primary_post_combustion",
+            "major_plant_modification",
+        }
+    ]
+    all_missing = missing_information + [
+        f"{candidate['name']}: {missing}"
+        for candidate in candidates
+        if candidate["comparison_scope"] == "primary_post_combustion"
+        for missing in candidate["missing_information"]
+    ]
+    result_status = (
+        "ready"
+        if stream is not None
+        and primary_candidates
+        and not all_missing
+        and all(candidate["feasibility_status"] == "suitable" for candidate in primary_candidates)
+        else "partial"
+    )
+    return {
+        "project_id": str(project_id),
+        "scenario_id": str(scenario.id) if scenario else None,
+        "source": _source_snapshot(source),
+        "gas_stream": _gas_stream_snapshot(stream),
+        "project_engineering_basis": basis_snapshot,
+        "candidates": primary_candidates,
+        "major_retrofit_alternatives": major_retrofit_alternatives,
+        "out_of_scope_alternatives": out_of_scope_alternatives,
+        "ranking": {
+            "status": "not_ranked",
+            "reason": "No sufficiently reviewed and comparable candidate performance dataset is available for a defensible ranking.",
+            "method": None,
+            "criteria": [],
+        },
+        "status": result_status,
+        "limitations": [
+            "Feasibility is limited to the project feed evidence and applicability statements present in current reference records.",
+            "Unreviewed reference rows are not treated as validated performance evidence.",
+            "Technology-specific model outputs are shown only through the registered executable model status; unsupported models receive no predicted performance.",
+            "No final quantitative ranking is made until the same capture boundary, product basis and validated source domain are comparable.",
+            "Major plant-modification alternatives are separated from post-combustion retrofit candidates.",
+        ],
+        "missing_information": missing_information,
+    }
+
+
+@router.post(
+    "/projects/{project_id}/technology-screening/run",
+    dependencies=[Depends(require_csrf)],
+)
+def run_technology_screening(
+    project_id: UUID,
+    scenario_id: UUID | None = None,
+    session: Session = Depends(get_session),
+    user: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    _owned_project(session, project_id, user.id)
+    scenario, source, stream, candidates, basis = _screen_project_technologies(
+        session, project_id, user.id, scenario_id
+    )
+    result = _technology_screening_payload(
+        project_id, scenario, source, stream, candidates, basis
+    )
+    input_hash = hashlib.sha256(
+        json.dumps(
+            result,
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+            allow_nan=False,
+        ).encode("utf-8")
+    ).hexdigest()
+
+    stored = session.scalar(
+        select(TechnologyScreeningRun).where(
+            TechnologyScreeningRun.project_id == project_id,
+            TechnologyScreeningRun.owner_id == user.id,
+            TechnologyScreeningRun.input_hash == input_hash,
+        )
+    )
+    if stored is None:
+        stored = TechnologyScreeningRun(
+            project_id=project_id,
+            owner_id=user.id,
+            scenario_id=scenario.id if scenario is not None else None,
+            basis_revision=basis["revision"],
+            input_hash=input_hash,
+            status=result["status"],
+            is_stale=False,
+            result=result,
+        )
+        session.add(stored)
+        session.flush()
+
+    for previous in session.scalars(
+        select(TechnologyScreeningRun).where(
+            TechnologyScreeningRun.project_id == project_id,
+            TechnologyScreeningRun.owner_id == user.id,
+            TechnologyScreeningRun.id != stored.id,
+        )
+    ):
+        same_scenario = previous.scenario_id == stored.scenario_id
+        if previous.basis_revision != basis["revision"]:
+            previous.is_stale = True
+            previous.stale_reason = "The project's engineering basis revision changed."
+        elif same_scenario and previous.input_hash != input_hash:
+            previous.is_stale = True
+            previous.stale_reason = "Project stream or current reference evidence changed."
+    stored.is_stale = False
+    stored.stale_reason = None
+    session.commit()
+    session.refresh(stored)
+    return {
+        **stored.result,
+        "screening_run_id": str(stored.id),
+        "basis_revision": stored.basis_revision,
+        "input_hash": stored.input_hash,
+        "stale": stored.is_stale,
+        "stale_reason": stored.stale_reason,
+        "created_at": stored.created_at.isoformat(),
+    }
+
+
+def _generation_fingerprint(
+    project_id: UUID,
+    base_scenario_id: UUID | None,
+    stream: GasStream,
+    source: ProcessSource | None,
+    candidate: dict[str, Any],
+    material_candidate: dict[str, Any] | None,
+    operating_overrides: dict[str, Any],
+    project_basis_revision: str,
+) -> str:
+    payload = {
+        "project_id": str(project_id),
+        "base_scenario_id": str(base_scenario_id) if base_scenario_id else None,
+        "source": _source_snapshot(source),
+        "gas_stream": _gas_stream_snapshot(stream),
+        "reference_record_id": candidate["reference_record_id"],
+        "workbook_sha256": candidate["reference"]["workbook_sha256"],
+        "material_reference_record_id": (
+            material_candidate["reference_record_id"] if material_candidate else None
+        ),
+        "operating_overrides": operating_overrides,
+        "project_engineering_basis_revision": project_basis_revision,
+    }
+    return hashlib.sha256(
+        json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+    ).hexdigest()
+
+
+def _persist_generated_evaluations(
+    session: Session,
+    project_id: UUID,
+    owner_id: UUID,
+    scenario: ProcessScenario,
+    basis: dict[str, Any],
+) -> list[dict[str, Any]]:
+    snapshot = enrich_scenario_snapshot(scenario.input_snapshot, basis)
+    scenario.input_snapshot = snapshot
+    evaluations: list[dict[str, Any]] = []
+    for calculation_type in (
+        "process_basis",
+        "mass_balance",
+        "co2_capture",
+        "equipment_sizing",
+        "energy_balance",
+        "carbon_accounting",
+        "economics",
+    ):
+        response = calculate_engineering(calculation_type, snapshot)
+        run = CalculationRun(
+            project_id=project_id,
+            owner_id=owner_id,
+            scenario_id=scenario.id,
+            calculation_type=calculation_type,
+            status=response["status"],
+            calculation_version=response["calculation_version"],
+            input_hash=response["input_hash"],
+            input_snapshot=snapshot,
+            method=response["method"],
+            assumptions=response["assumptions"],
+            sources=response["sources"],
+            warnings=response["warnings"],
+            missing_inputs=response["missing_inputs"],
+            results=response["results"],
+        )
+        session.add(run)
+        evaluations.append(
+            {
+                "calculation_type": calculation_type,
+                "status": response["status"],
+                "missing_inputs": response["missing_inputs"],
+            }
+        )
+
+    imported = snapshot.get("imported_workbook_inputs")
+    imported = imported if isinstance(imported, dict) else {}
+    phase3_defaults = eligible_imported_phase3_defaults(imported)
+    for phase, calculator, model, input_key in (
+        ("energy", calculate_energy_phase3, MP3EnergyRun, "energy"),
+        ("tea", calculate_tea, MP3TEARun, "tea"),
+        (
+            "carbon",
+            calculate_carbon_accounting_phase3,
+            MP3CarbonRun,
+            "carbon_accounting",
+        ),
+    ):
+        supplied = phase3_defaults.get(phase)
+        supplied = supplied if isinstance(supplied, dict) else {}
+        request = {input_key: supplied}
+        response = calculator(request, snapshot)
+        run_snapshot = {"analysis_inputs": request, "scenario_snapshot": snapshot}
+        session.add(
+            model(
+                project_id=project_id,
+                owner_id=owner_id,
+                scenario_id=scenario.id,
+                status=response["status"],
+                input_snapshot=run_snapshot,
+                input_hash=response["input_hash"],
+                method=response["method"],
+                results=response["results"],
+                missing_inputs=response["missing_inputs"],
+                warnings=response["warnings"],
+            )
+        )
+        evaluations.append(
+            {
+                "calculation_type": f"phase3_{phase}",
+                "status": response["status"],
+                "missing_inputs": response["missing_inputs"],
+            }
+        )
+    return evaluations
+
+
+@router.post(
+    "/projects/{project_id}/scenarios/generate",
+    dependencies=[Depends(require_csrf)],
+)
+def generate_scenarios(
+    project_id: UUID,
+    payload: ScenarioGenerationRequest,
+    session: Session = Depends(get_session),
+    user: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    _owned_project(session, project_id, user.id)
+    base_scenario, source, stream, candidates, basis = _screen_project_technologies(
+        session, project_id, user.id, payload.scenario_id
+    )
+    if not candidates:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="No current technology reference rows are available to generate scenarios.",
+        )
+    if stream is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=(
+                "Scenario generation requires a complete, user-input gas stream persisted "
+                "to this project. The extracted project basis remains available for review; "
+                "incomplete and reference-only observations are not promoted."
+            ),
+        )
+
+    existing_scenarios = list(
+        session.scalars(
+            select(ProcessScenario).where(
+                ProcessScenario.project_id == project_id,
+                ProcessScenario.owner_id == user.id,
+            )
+        )
+    )
+    created: list[dict[str, Any]] = []
+    existing_count = 0
+    excluded = [
+        row for row in candidates
+        if row["comparison_scope"] != "primary_post_combustion"
+        or row["feasibility_status"] not in {"suitable", "conditionally_suitable"}
+    ]
+
+    base_generation = (
+        base_scenario.input_snapshot.get("automatic_assessment")
+        if base_scenario is not None
+        else None
+    )
+    inherited_base_id = (
+        base_generation.get("base_scenario_id")
+        if isinstance(base_generation, dict)
+        else None
+    )
+    try:
+        base_scenario_id = UUID(inherited_base_id) if inherited_base_id else (
+            base_scenario.id if base_scenario else None
+        )
+    except ValueError:
+        base_scenario_id = base_scenario.id if base_scenario else None
+    operating_overrides = (
+        base_scenario.input_snapshot.get("operating_overrides", {})
+        if base_scenario is not None
+        else {}
+    )
+    if not isinstance(operating_overrides, dict):
+        operating_overrides = {}
+
+    for candidate in candidates:
+        if (
+            candidate["comparison_scope"] != "primary_post_combustion"
+            or candidate["feasibility_status"] not in {"suitable", "conditionally_suitable"}
+        ):
+            continue
+        reference_id = candidate["reference_record_id"]
+        material_candidates = candidate["material_reference_candidates"] or [None]
+        for material_candidate in material_candidates:
+            fingerprint = _generation_fingerprint(
+                project_id,
+                base_scenario_id,
+                stream,
+                source,
+                candidate,
+                material_candidate,
+                operating_overrides,
+                basis["revision"],
+            )
+            existing = next(
+                (
+                    scenario
+                    for scenario in existing_scenarios
+                    if isinstance(scenario.input_snapshot.get("automatic_assessment"), dict)
+                    and scenario.input_snapshot["automatic_assessment"].get("fingerprint") == fingerprint
+                ),
+                None,
+            )
+            if existing is not None:
+                existing_count += 1
+                continue
+
+            technology_code = (
+                f"ref-{project_id.hex[:10]}-{UUID(reference_id).hex[:16]}"
+            )
+            technology = session.get(CaptureTechnologyRegistry, technology_code)
+            if technology is None:
+                technology = CaptureTechnologyRegistry(
+                    code=technology_code,
+                    name=candidate["name"],
+                    description=(
+                        f"Project-scoped option derived from {candidate['reference']['source_filename']} "
+                        f"worksheet {candidate['reference']['worksheet_name']} row "
+                        f"{candidate['reference']['source_row_number']}; source review status: "
+                        f"{candidate['review_status']}."
+                    ),
+                    is_builtin=False,
+                    project_id=project_id,
+                    owner_id=user.id,
+                )
+                session.add(technology)
+                session.flush()
+
+            configuration = next(
+                (
+                    row
+                    for row in session.scalars(
+                        select(ProcessConfiguration).where(
+                            ProcessConfiguration.project_id == project_id,
+                            ProcessConfiguration.owner_id == user.id,
+                            ProcessConfiguration.technology_code == technology_code,
+                        )
+                    )
+                    if isinstance(row.cycle_metadata.get("automatic_screening"), dict)
+                    and row.cycle_metadata["automatic_screening"].get("reference_record_id") == reference_id
+                    and row.cycle_metadata["automatic_screening"].get("material_reference_record_id")
+                    == (material_candidate["reference_record_id"] if material_candidate else None)
+                ),
+                None,
+            )
+            if configuration is None:
+                configuration = ProcessConfiguration(
+                    project_id=project_id,
+                    owner_id=user.id,
+                    technology_code=technology_code,
+                    name=(
+                        f"{candidate['name']} · "
+                        f"{material_candidate['name'] if material_candidate else 'unspecified material'}"
+                    )[:160],
+                    adsorber_type=None,
+                    cycle_metadata={
+                        "automatic_screening": {
+                            "reference_record_id": reference_id,
+                            "reference": candidate["reference"],
+                            "eligibility": candidate["eligibility"],
+                            "reason": candidate["reason"],
+                            "missing_information": candidate["missing_information"],
+                            "material_reference_record_id": (
+                                material_candidate["reference_record_id"]
+                                if material_candidate
+                                else None
+                            ),
+                            "material_reference": (
+                                material_candidate["reference"]
+                                if material_candidate
+                                else None
+                            ),
+                        }
+                    },
+                    operating_conditions={},
+                    data_classification="literature_data",
+                )
+                session.add(configuration)
+                session.flush()
+
+            scenario_name = candidate["name"]
+            if material_candidate:
+                scenario_name = f"{scenario_name} · {material_candidate['name']}"
+            generated = create_scenario(
+                project_id,
+                ProcessScenarioCreate(
+                    name=f"{scenario_name} · screened scenario"[:160],
+                    industry_code=stream.industry_code,
+                    source_id=source.id if source else stream.source_id,
+                    gas_stream_id=stream.id,
+                    literature_case_id=None,
+                    technology_code=technology_code,
+                    configuration_id=configuration.id,
+                    material_id=None,
+                    operating_overrides=operating_overrides,
+                    notes="Automatically generated from the active project's gas stream and cited technology/material references. Reference values are not substituted for project measurements.",
+                ),
+                session,
+                user,
+            )
+            scenario = session.get(ProcessScenario, generated.id)
+            if scenario is None:
+                raise RuntimeError("Generated scenario was not persisted.")
+            snapshot = enrich_scenario_snapshot(scenario.input_snapshot, basis)
+            imported_workbook_inputs = (
+                base_scenario.input_snapshot.get("imported_workbook_inputs")
+                if base_scenario is not None
+                else None
+            )
+            workbook_provenance = {}
+            if isinstance(imported_workbook_inputs, dict):
+                workbook_provenance = {
+                    key: imported_workbook_inputs[key]
+                    for key in ("workbook_name", "dataset_id", "content_sha256", "worksheets_read")
+                    if key in imported_workbook_inputs
+                }
+            snapshot["automatic_assessment"] = {
+                "generator": "reference-screening-v1",
+                "fingerprint": fingerprint,
+                "base_scenario_id": str(base_scenario_id) if base_scenario_id else None,
+                "project_workbook_provenance": workbook_provenance,
+                "eligibility": candidate["eligibility"],
+                "feasibility_status": candidate["feasibility_status"],
+                "reason": candidate["reason"],
+                "missing_information": candidate["missing_information"],
+                "reference_candidate": candidate,
+                "material_reference_candidate": material_candidate,
+                "calculation_readiness": {
+                    "status": (
+                        "blocked_by_missing_data"
+                        if candidate["feasibility_status"] == "insufficient_data"
+                        else "unsupported_model"
+                    ),
+                    "reason": (
+                        candidate["missing_information"]
+                        if candidate["feasibility_status"] == "insufficient_data"
+                        else [
+                            "A validated technology-specific process model is not connected "
+                            "to this reference configuration. Persisted calculations are limited "
+                            "to supported project-basis, mass-balance, capture, Phase 3, and "
+                            "generic equipment/energy/economic services."
+                        ]
+                    ),
+                    "technology_model_id": None,
+                },
+                "limitations": [
+                    "Reference candidate data is not substituted for project measurements.",
+                    "Reference material candidates remain separate from project-owned material records and are not calculation inputs.",
+                    "Technology-specific process configuration and workbook defaults are not carried across alternative technologies.",
+                ],
+            }
+            scenario.input_snapshot = snapshot
+            scenario.validation_report = {
+                **dict(scenario.validation_report),
+                "automatic_assessment": {
+                    "status": candidate["eligibility"],
+                    "missing_information": candidate["missing_information"],
+                },
+            }
+            evaluations = _persist_generated_evaluations(
+                session, project_id, user.id, scenario, basis
+            )
+            session.flush()
+            created.append(
+                {
+                    "scenario": _scenario_read(scenario, basis).model_dump(mode="json"),
+                    "evaluations": evaluations,
+                }
+            )
+            existing_scenarios.append(scenario)
+
+    session.commit()
+    return {
+        "project_id": str(project_id),
+        "base_scenario_id": str(base_scenario_id) if base_scenario_id else None,
+        "project_engineering_basis_revision": basis["revision"],
+        "created_count": len(created),
+        "existing_count": existing_count,
+        "created": created,
+        "excluded": excluded,
+        "limitations": [
+            "Scenarios use only the selected project's persisted gas stream and explicit source metadata.",
+            "Candidate operating performance, capture efficiency, energy, materials, and costs are not filled from unreviewed references.",
+            "Engineering and Phase 3 calculations are persisted as ready or blocked by their existing calculation services.",
+        ],
+    }
 
 
 @router.post(
@@ -1258,6 +2138,10 @@ def create_scenario(
         },
         "notes": payload.notes,
     }
+    basis = build_project_engineering_basis(session, project_id, user.id)
+    snapshot = enrich_scenario_snapshot(snapshot, basis)
+    report["project_engineering_basis_revision"] = basis["revision"]
+    report["project_engineering_basis_gaps"] = basis["module_gaps"]
     scenario = ProcessScenario(
         project_id=project_id,
         owner_id=user.id,
@@ -1276,7 +2160,7 @@ def create_scenario(
     session.add(scenario)
     session.commit()
     session.refresh(scenario)
-    return _scenario_read(scenario)
+    return _scenario_read(scenario, basis)
 
 
 @router.get(
@@ -1299,7 +2183,8 @@ def get_scenario(
     )
     if scenario is None:
         raise _not_found("Scenario")
-    return _scenario_read(scenario)
+    basis = build_project_engineering_basis(session, project_id, user.id)
+    return _scenario_read(scenario, basis)
 
 
 @router.patch(
@@ -1336,9 +2221,14 @@ def rename_scenario(
             for key, value in payload.operating_overrides.items()
         }
         scenario.input_snapshot = snapshot
+    if "analysis_inputs" in payload.model_fields_set:
+        snapshot = dict(scenario.input_snapshot)
+        snapshot["analysis_inputs"] = payload.analysis_inputs or {}
+        scenario.input_snapshot = snapshot
     session.commit()
     session.refresh(scenario)
-    return _scenario_read(scenario)
+    basis = build_project_engineering_basis(session, project_id, user.id)
+    return _scenario_read(scenario, basis)
 
 
 @router.post(
@@ -1386,7 +2276,8 @@ def duplicate_scenario(
     session.add(duplicate)
     session.commit()
     session.refresh(duplicate)
-    return _scenario_read(duplicate)
+    basis = build_project_engineering_basis(session, project_id, user.id)
+    return _scenario_read(duplicate, basis)
 
 
 @router.delete(

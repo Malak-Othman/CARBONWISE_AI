@@ -47,6 +47,7 @@ const classificationLabels: Record<DataClassification, string> = {
   literature_value: "Literature-derived value",
   user_input: "User input",
   engineering_estimate: "Engineering estimate",
+  engineering_assumption: "Engineering assumption",
   assumption: "Assumption",
   unknown: "Unknown / unavailable",
 };
@@ -93,6 +94,7 @@ export default function ScientificDataPipeline({
   onUnsavedChangesChange,
 }: ScientificDataPipelineProps) {
   const [mappings, setMappings] = useState<MappingDraft[]>([]);
+  const [selectedSheetName, setSelectedSheetName] = useState("");
   const [lineage, setLineage] = useState<DatasetLineage | null>(null);
   const [selectedVersionId, setSelectedVersionId] = useState<string | null>(null);
   const [report, setReport] = useState<DatasetValidationReport | null>(null);
@@ -115,6 +117,32 @@ export default function ScientificDataPipeline({
         mapping.sourceReference,
       ].some((value) => Boolean(value.trim())),
     );
+
+  const worksheets = preview.worksheets?.length
+    ? preview.worksheets
+    : [{
+        sheet_name: preview.sheet_name ?? "CSV data",
+        row_count: preview.row_count,
+        column_count: preview.column_count,
+        duplicate_row_count: preview.duplicate_row_count,
+        columns: preview.columns,
+        preview_rows: preview.preview_rows,
+        warnings: preview.warnings,
+      }];
+  const processableWorksheets = worksheets.filter((worksheet) => worksheet.column_count > 0);
+  const selectedWorksheet =
+    processableWorksheets.find((worksheet) => worksheet.sheet_name === selectedSheetName) ??
+    processableWorksheets[0];
+  const selectedColumns = selectedWorksheet?.columns ?? [];
+
+  useEffect(() => {
+    setSelectedSheetName((current) =>
+      processableWorksheets.some((worksheet) => worksheet.sheet_name === current)
+        ? current
+        : processableWorksheets[0]?.sheet_name ??
+          "",
+    );
+  }, [dataset.id, preview.sheet_name, preview.worksheets]);
 
   useEffect(() => {
     onUnsavedChangesChange(`dataset-mapping:${dataset.id}`, hasUnsavedInputs);
@@ -181,11 +209,16 @@ export default function ScientificDataPipeline({
     setError(null);
     setProcessing(true);
     try {
-      const payload = mappings.map((mapping) => mapForApi(mapping, preview.columns));
+      const payload = mappings.map((mapping) => mapForApi(mapping, selectedColumns));
       if (new Set(payload.map((mapping) => mapping.source_column_index)).size !== payload.length) {
         throw new Error("Each source column can be mapped only once in a processing version.");
       }
-      const processed = await createProcessingVersion(projectId, dataset.id, payload);
+      const processed = await createProcessingVersion(
+        projectId,
+        dataset.id,
+        payload,
+        dataset.file_format === "xlsx" ? selectedSheetName : null,
+      );
       const nextLineage = await getDatasetLineage(dataset.id);
       setLineage(nextLineage);
       setSelectedVersionId(processed.id);
@@ -230,6 +263,24 @@ export default function ScientificDataPipeline({
       )}
 
       <form className="pipeline-mapping-form" onSubmit={(event) => void submitProcessing(event)}>
+        {dataset.file_format === "xlsx" && processableWorksheets.length > 1 && (
+          <label className="dataset-project-select">
+            <span>Worksheet to process</span>
+            <select
+              value={selectedSheetName}
+              onChange={(event) => {
+                setSelectedSheetName(event.target.value);
+                setMappings([]);
+              }}
+            >
+              {processableWorksheets.map((worksheet) => (
+                <option key={worksheet.sheet_name} value={worksheet.sheet_name}>
+                  {worksheet.sheet_name} · {worksheet.row_count.toLocaleString()} rows
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         {mappings.length === 0 ? (
           <p className="pipeline-empty">
             No columns are mapped. You can create a structural-only version without assigning
@@ -249,7 +300,7 @@ export default function ScientificDataPipeline({
                       onChange={(event) => updateMapping(index, { sourceColumnIndex: event.target.value })}
                     >
                       <option value="">Select a source column</option>
-                      {preview.columns.map((column, columnIndex) => (
+                      {selectedColumns.map((column, columnIndex) => (
                         <option key={columnIndex} value={columnIndex}>
                           {String(columnIndex + 1).padStart(2, "0")} · {column.name || "(blank header)"}
                         </option>
@@ -362,11 +413,19 @@ export default function ScientificDataPipeline({
             className="button button--quiet"
             type="button"
             onClick={() => setMappings((current) => [...current, emptyMapping()])}
-            disabled={processing || preview.columns.length === 0}
+            disabled={processing || selectedColumns.length === 0}
           >
             Add column mapping
           </button>
-          <button className="button button--primary" type="submit" disabled={processing || loading}>
+          <button
+            className="button button--primary"
+            type="submit"
+            disabled={
+              processing ||
+              loading ||
+              (dataset.file_format === "xlsx" && !selectedSheetName)
+            }
+          >
             {processing ? "Validating and preserving…" : "Create processing version"}
           </button>
         </div>

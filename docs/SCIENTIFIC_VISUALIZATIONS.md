@@ -31,8 +31,9 @@ scenario, and module state.
 |---|---|---|
 | Molecular & Atomic Studio | Lazy-loaded Three.js CO2 ball-and-stick scene; linear O=C=O placement; double-bond sticks; labels; pointer rotation/zoom/pan; keyboard camera controls; play/pause/restart/speed | Established molecular geometry rendered as an illustration. Not molecular dynamics, quantum chemistry, or a validated trajectory. |
 | Chemical Interaction Explorer | Select conceptual approach, adsorption, and desorption animation states; switch between TETA connectivity and generic PEI-like schematics | Illustrative only. TETA is shown as H2N-(CH2CH2-NH)2-CH2CH2-NH2 connectivity; the PEI network does not specify branching or molecular weight. No reaction products, bond formation, energy, or kinetics are calculated. |
-| Animated Scientific Graphs | Select an existing calculation run and inspect independent numeric scalar outputs with known units where the result key defines them; inspect run ID/version, input hash, source metadata, assumptions, and warnings | Time-series charts are unavailable because persisted calculation records do not provide compatible x/y samples. The UI explicitly does not connect unrelated outputs or invent curves. Unknown units are labeled unavailable. |
-| 3D Process Explorer | Rotate/zoom/pan a schematic adsorber, regenerator, and heat exchanger; select equipment by clicking the scene or using equipment buttons; inspect role, limitations, scenario context, missing inputs, and run availability | Schematic only. Equipment geometry and particles are not quantitative; no stream configuration, dimensions, pressure drop, residence time, heat duty, or performance are inferred. |
+| Animated Scientific Graphs | Select an existing calculation run, chart numeric scalar outputs grouped by a known shared unit, and inspect run ID/version, input hash, source metadata, assumptions, and warnings | Time-series charts remain unavailable because persisted calculation records do not provide compatible x/y samples. The UI does not connect unlike units or invent curves. Unknown units remain visible as scalar values but are not charted. |
+| 3D Process Explorer | Rotate/zoom/pan a scenario-aware equipment arrangement; supported adsorption, absorption, and membrane technologies show their own equipment; select equipment, switch simplified/detailed geometry, and pause/play illustrative flow | Geometry and motion are illustrative, not to scale. Unclassified technologies show a generic capture unit rather than unrelated equipment. No dimensions, pressure drop, residence time, heat duty, or performance are inferred. |
+| Interactive Process Flow | View a selectable, keyboard-accessible PFD for the selected technology/configuration; inspect recorded feed composition/conditions and values from ready persisted mass-balance, capture, energy, and equipment runs; export visible process values as CSV | Stream values are shown only when present in inputs or ready runs. Temperature/pressure or liquid streams that are not recorded are identified as unavailable; no compression, transport, storage, or destination is assumed. |
 | Interactive Process Exploration | Select an existing project and scenario; inspect the scenario input snapshot, validation missing-input list, and persisted calculation runs | Read-only context. No exploration input is saved and no calculation is triggered by this module. |
 
 ### Literature material reference
@@ -58,6 +59,49 @@ The final section retains the project governance decision:
 
 > NOT APPROVED FOR PREDICTIVE MODELING PENDING SOURCE VERIFICATION AND TARGET
 > DEFINITION.
+
+## Engineering-module visualizations
+
+Module visuals are embedded in their existing workflows; the global Scientific
+Visualizations page remains an additional overview.
+
+- **Process Designer / Process Analysis:** The active saved scenario now loads
+  its persisted engineering runs and shows a technology-specific 3D
+  arrangement, an integrated schematic PFD, recorded gas composition and
+  operating conditions, and CO₂ inlet/captured/outlet and capture-performance
+  visuals. Configuration inputs, equipment-sizing inputs/results, and
+  adsorption/regeneration cycle totals are shown when recorded. Cycle
+  time-series, temperature/pressure profiles, and equipment duties are not
+  inferred when the calculation does not provide them.
+- **Technology Selection:** Registered technologies receive topology
+  illustrations. The selected scenarios' compatible, ready calculation
+  results can be compared by metric. The registry does not contain verified
+  efficiency, energy, purity, cost, or operating-envelope data, so suitability
+  is explicitly not assessed from catalog descriptions alone.
+- **Energy & Utilities:** Persisted energy runs show reported electricity,
+  thermal energy, heating, and cooling values and their units. An actual
+  Sankey balance is unavailable because the current calculation does not
+  report compatible entering, recovered, consumed, and lost energy streams.
+- **Economic Analysis:** Ready TEA runs show currency-consistent equipment
+  purchase-cost inputs, OPEX categories, and calculated annualized and
+  per-tonne metrics. A cumulative cash-flow screening curve is derived only
+  when installed CAPEX, an integer project lifetime, and explicit
+  currency-matched annual cash flow are recorded; it follows the backend's
+  constant annual/end-of-year assumption and is not a forecast. Unavailable
+  cost-per-tonne-avoided values are not fabricated.
+- **Environmental Analysis:** Ready carbon runs show captured, residual,
+  recovered/utilized, avoided, and source-category emissions. Baseline versus
+  post-capture comparison requires an explicit compatible baseline and the
+  calculation's reported emissions.
+- **Sensitivity and Scenario Comparison:** Ready low/baseline/high sensitivity
+  TEA values and comparable Phase 3 scenario metrics are charted only when
+  values and units are present and compatible. Other run inputs and trace data
+  remain inspectable.
+
+All module charts are sourced from the selected scenario's persisted
+calculations or explicitly recorded inputs. Missing values are labeled
+unavailable; schematic equipment geometry is labeled illustrative and is not
+a validated design.
 
 ## API and dependencies
 
@@ -87,47 +131,44 @@ initialization failure has an explicit non-WebGL information fallback.
 - `prefers-reduced-motion` disables molecular and process animation and the
   conceptual CSS animations. Molecular animation controls are disabled when
   that preference is active.
+- Process-flow animation is opt-in and can be paused. 3D flow indicators show
+  direction only and do not represent a calculated stream rate.
 - Scene animation frames, resize observers, OrbitControls listeners, renderer,
-  geometries, materials, and label textures are disposed when the scene
+  mesh/line geometries, materials, and label textures are disposed when the scene
   unmounts. Opening Presentation Mode unmounts the active workspace scene so
   it does not continue rendering underneath the overlay.
+- Scenario Comparison plots only compatible, ready results shared by every
+  selected scenario with the same known unit. The active scenario is highlighted.
+- Process Designer loads the persisted engineering runs for saved scenarios;
+  Phase 3 pages scope charts to the selected scenario. Technology comparisons
+  use only selected scenarios with compatible, ready calculation values.
 - The process view is not a validated simulation. The chart module currently
   displays persisted scalar outputs only; experimental isotherms, kinetics,
   breakthrough curves, and profiles remain unavailable without compatible
   source data.
-- The interface has not been browser-automated or visually verified in this
-  feature area in this delivery. A browser smoke check reached the existing
-  authentication gate, where the configured API at `http://localhost:8000`
-  was unavailable; the captured screenshot shows only that gate. Molecular,
-  process, and presentation screens therefore remain unverified in a live
-  authenticated browser session.
+- An authenticated local browser session was used to inspect the rendered 3D
+  process scene and PFD against an existing scenario. The selected scenario
+  lacked a process configuration and ready process values, so the interface
+  correctly labeled the equipment as illustrative and the unavailable stream
+  values as unavailable. No scenario data was changed.
 - The authentication failure reported for Presentation Mode was traced to
   protected scenario/calculation loads and the API's missing/invalid-session
   response. The client already included session cookies; the prior UI retained
   a stale authenticated shell after a protected 401. The client now clears
-  user/project context and prompts for sign-in. A live authenticated browser
-  request was not available to determine whether the reported session was
-  expired or the cookie was absent, so the exact historical request cannot be
-  independently reproduced here.
+  user/project context and prompts for sign-in. The historical request itself
+  was not reproduced as part of this visualization update.
 
 ## Validation commands
 
-Start the backend from the repository root in one PowerShell terminal. The
-backend must have its database/API settings configured; no migration is needed
-for this visualization change.
+Start the complete local application from the repository root in PowerShell.
+The launcher verifies both services and the proxied API before reporting
+readiness:
 
 ```powershell
-python -m uvicorn backend.app.main:app --reload --host 127.0.0.1 --port 8000
+.\start-carbonwise.ps1
 ```
 
-In a second terminal, start the frontend:
-
-```powershell
-Set-Location frontend
-npm run dev
-```
-
-Open `http://localhost:5173`, sign in, and select **Scientific Visualizations**
+Open `http://127.0.0.1:5175`, sign in, and select **Scientific Visualizations**
 in the existing sidebar.
 
 Run validation from `frontend/`:
@@ -137,29 +178,23 @@ npm test
 npm run build
 ```
 
-The frontend tests cover API behavior, project storage, and numeric-result
-display rules. No backend code or database schema was changed for this
+The frontend tests cover API behavior, project storage, numeric-result
+display rules, technology-specific equipment selection, and scenario-chart
+unit compatibility. No backend code or database schema was changed for this
 visualization work.
 
 ## Verification record
 
 For this implementation:
 
-- `npm test`: **13 passed, 0 failed**.
-- `npm run build`: **passed** (TypeScript and Vite; 45 modules transformed).
-  Vite reports a 518.80 kB minified lazy Three.js scene chunk above its 500 kB
-  advisory threshold; the initial application chunk is 376.76 kB minified.
-- PostgreSQL Alembic current/head: **20261125_05**; `alembic check` reported
-  **No new upgrade operations detected**.
-- Protected SHA-256 values match the approved baselines:
-  - `data/raw/dataset.xlsx`:
-    `b0bf4755ee323edee199aac75686a66fb88972fa8dedb30e0c00d3ced12d32ce`
-  - `data/processed/cleaned_dataset.csv`:
-    `b752aa7f00fa7ba00ea79775240046f7f171b176dff219e3a77f421b2018881b`
-  - `data/processed/modeling_dataset.csv`:
-    `373f16f76fadd1e83fcabdda673d9cc5ea751147047af3e3ec60b9ee100fe50b`
-
-No backend test suite was rerun because this visualization implementation
-changed no backend files. Component-level browser tests and live WebGL fallback
-verification remain outstanding; the configured API was unavailable during the
-browser smoke check.
+- Frontend tests: **30 passed, 0 failed**.
+- TypeScript check and Vite production build: **passed** (51 modules
+  transformed). The lazy Three.js scene chunk is 530.44 kB minified
+  (133.75 kB gzip), above Vite's 500 kB advisory threshold; it remains lazy
+  loaded.
+- The current browser check reached the sign-in page because no authenticated
+  session was available; module-level signed-in runtime rendering could not be
+  repeated in this session. A prior authenticated check verified the global
+  scenario-specific 3D process scene and PFD, but not the new Phase 3 module
+  charts.
+- No backend code or database schema was changed for this visualization work.

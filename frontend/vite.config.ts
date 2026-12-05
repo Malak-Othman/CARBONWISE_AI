@@ -2,12 +2,16 @@ import { loadEnv } from "vite";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 
+const localApiTarget = "http://127.0.0.1:8000";
+
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), "VITE_");
-  const apiTarget = (env.VITE_API_BASE_URL || "http://127.0.0.1:8000").replace(
-    /\/$/,
-    "",
-  );
+  const configuredApiTarget = env.VITE_API_BASE_URL?.trim().replace(/\/+$/, "");
+  if (configuredApiTarget && configuredApiTarget !== localApiTarget) {
+    throw new Error(
+      `VITE_API_BASE_URL must be ${localApiTarget} for local development; received ${configuredApiTarget}.`,
+    );
+  }
 
   return {
     plugins: [react()],
@@ -17,7 +21,7 @@ export default defineConfig(({ mode }) => {
       strictPort: true,
       proxy: {
         "/api": {
-          target: apiTarget,
+          target: localApiTarget,
           changeOrigin: false,
         },
       },

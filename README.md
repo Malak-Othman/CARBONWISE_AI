@@ -1,6 +1,6 @@
-# CARBONWISE AI
+# CARBONWISE
 
-CARBONWISE AI is an owner-scoped research and process-engineering platform built with FastAPI, SQLAlchemy/Alembic, PostgreSQL or SQLite for local development, and React/TypeScript.
+CARBONWISE is an owner-scoped research and process-engineering platform built with FastAPI, SQLAlchemy/Alembic, PostgreSQL or SQLite for local development, and React/TypeScript.
 
 ## Scientific and engineering status
 
@@ -53,9 +53,19 @@ The script:
 1. Checks Python, Node.js, npm, `.env`, Python dependencies, and frontend dependencies.
 2. Applies `alembic upgrade head` without deleting or recreating the database.
 3. Starts Uvicorn on `127.0.0.1:8000`.
-4. Starts Vite on `127.0.0.1:5175`.
-5. Waits for `/health` and the frontend page.
-6. Stops both processes if a startup failure or process exit is detected.
+4. Starts Vite directly on `127.0.0.1:5175`.
+5. Waits for database readiness and backend CSRF, then verifies the frontend page and proxied CSRF token/cookie.
+6. Reports occupied ports with the owning process and stops only the processes it started if a failure or process exit is detected.
+
+The local Vite proxy target is fixed to `http://127.0.0.1:8000`. Keep `VITE_API_BASE_URL` in `frontend/.env` at that address; an environment override to a different host or port is rejected with a startup error instead of silently routing requests elsewhere. The launcher stays in the foreground to supervise both services; press Ctrl+C to stop them.
+
+Run the Windows startup lifecycle regression checks when ports `8000` and `5175` are free:
+
+```powershell
+.\scripts\test-startup.ps1
+```
+
+The integration checks start CARBONWISE, verify the live proxy and cookie, test port-conflict reporting, then simulate backend and Vite exits and verify that both process trees stop.
 
 Canonical manual commands, also from the project root:
 

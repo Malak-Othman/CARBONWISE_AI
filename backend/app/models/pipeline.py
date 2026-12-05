@@ -5,6 +5,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import (
     CheckConstraint,
     DateTime,
+    Float,
     ForeignKey,
     Index,
     Integer,
@@ -139,6 +140,8 @@ class MaterialRecord(Base):
     name: Mapped[str] = mapped_column(String(160), nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     properties: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False)
+    material_family: Mapped[str] = mapped_column(String(48), nullable=False, default="unclassified")
+    supported_technologies: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
     source_reference: Mapped[str | None] = mapped_column(String(1000), nullable=True)
     source_dataset_id: Mapped[UUID | None] = mapped_column(
         Uuid(as_uuid=True), ForeignKey("datasets.id", ondelete="RESTRICT"), nullable=True
@@ -185,6 +188,123 @@ class MaterialRecordVersion(Base):
     changed_by_user_id: Mapped[UUID] = mapped_column(
         Uuid(as_uuid=True), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False
     )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class MaterialPropertyEvidence(Base):
+    __tablename__ = "material_property_evidence"
+    __table_args__ = (
+        CheckConstraint(
+            "review_status IN ('unreviewed','verified','partially_verified','rejected')",
+            name="ck_material_property_evidence_review_status",
+        ),
+        CheckConstraint(
+            "lifecycle_status IN ('DISCOVERED','EXTRACTED','NEEDS_REVIEW','ACCEPTED','REJECTED','SUPERSEDED')",
+            name="ck_material_property_evidence_lifecycle_status",
+        ),
+        CheckConstraint(
+            "conversion_validation_status IN ('not_provided','validated','unverified','failed')",
+            name="ck_material_property_evidence_conversion_status",
+        ),
+        CheckConstraint(
+            "evidence_fingerprint IS NULL OR length(evidence_fingerprint) = 64",
+            name="ck_material_property_evidence_fingerprint",
+        ),
+        Index(
+            "uq_material_property_evidence_fingerprint",
+            "material_id",
+            "evidence_fingerprint",
+            unique=True,
+        ),
+        Index(
+            "ix_material_property_evidence_material_property",
+            "material_id",
+            "property_name",
+        ),
+        Index(
+            "ix_material_property_evidence_lifecycle",
+            "material_id",
+            "lifecycle_status",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    material_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("material_records.id", ondelete="CASCADE"), nullable=False
+    )
+    source_record_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("material_evidence_sources.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    property_key: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    property_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    raw_value: Mapped[str] = mapped_column(Text, nullable=False)
+    raw_unit: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    normalized_value: Mapped[float | None] = mapped_column(nullable=True)
+    normalized_unit: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    normalization_method: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    conversion_factor: Mapped[float | None] = mapped_column(Float, nullable=True)
+    conversion_offset: Mapped[float | None] = mapped_column(Float, nullable=True)
+    conversion_validation_status: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="not_provided"
+    )
+    conditions: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    measurement_method: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    measurement_temperature_value: Mapped[float | None] = mapped_column(Float, nullable=True)
+    measurement_temperature_unit: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    measurement_pressure_value: Mapped[float | None] = mapped_column(Float, nullable=True)
+    measurement_pressure_unit: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    pressure_basis: Mapped[str | None] = mapped_column(String(48), nullable=True)
+    gas_composition: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    gas_mixture_type: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    humidity_value: Mapped[float | None] = mapped_column(Float, nullable=True)
+    humidity_unit: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    concentration_basis: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    operating_mode: Mapped[str | None] = mapped_column(String(48), nullable=True)
+    cycle_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    test_duration_value: Mapped[float | None] = mapped_column(Float, nullable=True)
+    test_duration_unit: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    uncertainty: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    applicable_technology: Mapped[str | None] = mapped_column(String(48), nullable=True)
+    validity_range: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    evidence_category: Mapped[str] = mapped_column(String(48), nullable=False, default="unverified_or_incomplete")
+    review_status: Mapped[str] = mapped_column(String(24), nullable=False, default="unreviewed")
+    lifecycle_status: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="NEEDS_REVIEW", server_default="NEEDS_REVIEW"
+    )
+    review_checklist: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    reviewed_by_user_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id", ondelete="RESTRICT"), nullable=True
+    )
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    review_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    source_title: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    source_publisher: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    source_authors: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    source_doi: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    source_url: Mapped[str | None] = mapped_column(String(2000), nullable=True)
+    source_location: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    supporting_excerpt: Mapped[str | None] = mapped_column(Text, nullable=True)
+    evidence_fingerprint: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    evidence_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    superseded_by_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("material_property_evidence.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    derived_value: Mapped[float | None] = mapped_column(Float, nullable=True)
+    derived_unit: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    derivation_equation: Mapped[str | None] = mapped_column(Text, nullable=True)
+    derivation_input_evidence_ids: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
+    derivation_assumptions: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
+    derivation_applicability: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    derived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    derivation_version: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    data_classification: Mapped[str] = mapped_column(String(40), nullable=False, default="unknown")
+    warnings: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

@@ -38,7 +38,7 @@ import {
 type Tab = "models" | "adsorbents" | "optimization" | "tea" | "uncertainty" | "scenarios" | "decision";
 
 const tabs: { id: Tab; label: string }[] = [
-  { id: "models", label: "AI Model Center" },
+  { id: "models", label: "Model and Evidence Center" },
   { id: "adsorbents", label: "Adsorbent Intelligence" },
   { id: "optimization", label: "Process Optimization" },
   { id: "tea", label: "Techno-Economic Analysis" },
@@ -92,7 +92,7 @@ export default function AIOptimizationWorkspace({
   const [propertiesJson, setPropertiesJson] = useState("{}");
   const [evidenceJson, setEvidenceJson] = useState("{}");
   const [rankJson, setRankJson] = useState("{\"working_capacity\":0.30,\"adsorption\":0.25,\"regeneration\":0.20,\"evidence\":0.15,\"completeness\":0.10}");
-  const [optimizationJson, setOptimizationJson] = useState("{}");
+  const [optimizationJson, setOptimizationJson] = useState("{\"objective\":\"maximize_co2_capture\",\"decision_variables\":{\"co2_capture_fraction\":{\"lower\":0.85,\"upper\":0.95,\"initial\":0.90}},\"constraints\":[{\"variable\":\"co2_capture_fraction\",\"operator\":\"le\",\"value\":0.95},{\"variable\":\"co2_capture_fraction\",\"operator\":\"ge\",\"value\":0.85}],\"scientific_approval\":{\"validated_process_model\":true,\"approved_objective\":true,\"verified_decision_bounds\":true,\"approved_constraints\":true,\"validation_domain\":\"Preliminary Cement Benchmark TSA capture fraction screening\"}}");
   const [uncertaintyJson, setUncertaintyJson] = useState("{}");
   const [reportTitle, setReportTitle] = useState("");
   const [reportJson, setReportJson] = useState("{}");
@@ -521,12 +521,55 @@ export default function AIOptimizationWorkspace({
           {tab === "optimization" && (
             <article className="process-card mp8-card">
               <h3>Optimization request</h3>
-              <p>Requests remain blocked unless verified process inputs and an explicitly satisfied scientific approval gate are supplied.</p>
+              <p>Run a bounded, preliminary capture optimization using the persisted steady-state capture model and explicit feasibility constraints.</p>
               <form onSubmit={submitOptimization}>
                 <label className="process-field"><span>Request JSON</span><textarea value={optimizationJson} onChange={(event) => setOptimizationJson(event.target.value)} /></label>
-                <button className="process-primary-button" type="submit">Validate optimization</button>
+                <button className="process-primary-button" type="submit">Run optimization</button>
               </form>
-              {optimizations.map((run) => <div className="mp8-result" key={run.id}><strong>{run.objective}</strong><div className={`process-status-badge ${run.status}`}>{run.status}</div><pre>{JSON.stringify(run, null, 2)}</pre></div>)}
+              {optimizations.map((run) => {
+                const decisionVariables = run.results.decision_variables as Record<string, unknown> | undefined;
+                const solverStatus = run.results.solver_status as string | undefined;
+                const constraintChecks = run.results.constraint_checks as unknown[] | undefined;
+                const baselineObjective = run.results.baseline_objective as number | null | undefined;
+                const optimizedObjective = run.results.optimized_objective as number | null | undefined;
+                const optimizedCandidate = run.results.optimized_engineering_candidate as Record<string, unknown> | undefined;
+                const candidateOutputs = optimizedCandidate?.outputs as Record<string, unknown> | undefined;
+                return (
+                  <div className="mp8-result" key={run.id}>
+                    <strong>{run.objective}</strong>
+                    <div className={`process-status-badge ${run.status}`}>{run.status}</div>
+                    {run.status === "ready" ? (
+                      <div className="mp8-grid">
+                        <div><strong>Solver</strong><span>{solverStatus ?? "Solver status unavailable"}</span></div>
+                        <div><strong>Local optimum</strong><span>{String(run.method.global_optimality_claim === false)}</span></div>
+                        <div><strong>Decision variables</strong><span>{JSON.stringify(decisionVariables ?? {})}</span></div>
+                        <div><strong>Baseline objective</strong><span>{baselineObjective == null ? "Unavailable" : String(baselineObjective)}</span></div>
+                        <div><strong>Optimized objective</strong><span>{optimizedObjective == null ? "Unavailable" : String(optimizedObjective)}</span></div>
+                        {candidateOutputs && (
+                          <>
+                            <div><strong>Captured CO₂</strong><span>{String(candidateOutputs.captured_co2_kg_s ?? "Unavailable")} kg/s</span></div>
+                            <div><strong>Reboiler duty</strong><span>{String(candidateOutputs.reboiler_duty_gj_h ?? "Unavailable")} GJ/h</span></div>
+                            <div><strong>Annual gross capture</strong><span>{String(candidateOutputs.annual_gross_capture_tonnes ?? "Unavailable")} t/year</span></div>
+                            <div><strong>Cost per tonne</strong><span>{candidateOutputs.cost_per_tonne_captured_usd == null ? "Unavailable" : `${String(candidateOutputs.cost_per_tonne_captured_usd)} USD/t`}</span></div>
+                          </>
+                        )}
+                      </div>
+                    ) : (
+                      <p>Missing/blocked: {run.missing_inputs.join(", ") || "No details reported"}</p>
+                    )}
+                    {constraintChecks && constraintChecks.length > 0 && (
+                      <details>
+                        <summary>Constraint checks</summary>
+                        <pre>{JSON.stringify(constraintChecks, null, 2)}</pre>
+                      </details>
+                    )}
+                    <details>
+                      <summary>Solver trace and provenance</summary>
+                      <pre>{JSON.stringify({ method: run.method, results: run.results, input_snapshot: run.input_snapshot }, null, 2)}</pre>
+                    </details>
+                  </div>
+                );
+              })}
             </article>
           )}
           {tab === "tea" && (

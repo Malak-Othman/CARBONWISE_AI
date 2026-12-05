@@ -9,8 +9,13 @@ from backend.app.schemas.auth import StrictModel
 
 class EngineeringCalculationRequest(StrictModel):
     calculation_type: Literal[
+        "phase1_integrity_chain",
+        "phase3_preliminary_equipment_sizing",
+        "phase4_engineering_tea",
+        "industrial_case",
         "process_basis",
         "mass_balance",
+        "molar_balance",
         "co2_capture",
         "adsorbent_working_capacity",
         "adsorbent_inventory",

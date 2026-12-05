@@ -3,10 +3,17 @@ import json
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
-from backend.app.services.units import capacity_to_mol_per_kg
+from backend.app.services.units import (
+    CO2_MOLAR_MASS_KG_PER_KMOL,
+    capacity_to_mol_per_kg,
+)
+from backend.app.services.industrial_case import (
+    CALCULATION_VERSION as INDUSTRIAL_CALCULATION_VERSION,
+    calculate_benchmark_cement_case,
+)
 
 
-CALCULATION_VERSION = "mass-energy-foundation-1.0"
+CALCULATION_VERSION = "mass-energy-foundation-1.2"
 
 
 def _decimal(value: Any) -> Decimal | None:
@@ -46,11 +53,84 @@ FRACTION_FACTORS = {
     "weight fraction": Decimal("1"),
     "wt fraction": Decimal("1"),
     "wt%": Decimal("1") / Decimal("100"),
+    "wt %": Decimal("1") / Decimal("100"),
     "weight%": Decimal("1") / Decimal("100"),
+    "weight %": Decimal("1") / Decimal("100"),
     "mass%": Decimal("1") / Decimal("100"),
+    "mass %": Decimal("1") / Decimal("100"),
     "percent": Decimal("1") / Decimal("100"),
     "%": Decimal("1") / Decimal("100"),
 }
+
+VOLUME_MOLE_FRACTION_FACTORS = {
+    "fraction": Decimal("1"),
+    "mol/mol": Decimal("1"),
+    "mole fraction": Decimal("1"),
+    "molar fraction": Decimal("1"),
+    "volume fraction": Decimal("1"),
+    "vol fraction": Decimal("1"),
+    "mol%": Decimal("1") / Decimal("100"),
+    "mol %": Decimal("1") / Decimal("100"),
+    "mole%": Decimal("1") / Decimal("100"),
+    "mole %": Decimal("1") / Decimal("100"),
+    "mol percent": Decimal("1") / Decimal("100"),
+    "mole percent": Decimal("1") / Decimal("100"),
+    "vol%": Decimal("1") / Decimal("100"),
+    "vol %": Decimal("1") / Decimal("100"),
+    "volume%": Decimal("1") / Decimal("100"),
+    "volume %": Decimal("1") / Decimal("100"),
+    "volume percent": Decimal("1") / Decimal("100"),
+    "%v": Decimal("1") / Decimal("100"),
+    "ppmv": Decimal("0.000001"),
+    "ppm v": Decimal("0.000001"),
+    "ppm(v)": Decimal("0.000001"),
+    "parts per million by volume": Decimal("0.000001"),
+    "mmol/mol": Decimal("0.001"),
+    "umol/mol": Decimal("0.000001"),
+}
+
+NORMAL_VOLUME_FLOW_TO_M3_S = {
+    "nm3/s": Decimal("1"),
+    "nm3/sec": Decimal("1"),
+    "nm3/min": Decimal("1") / Decimal("60"),
+    "nm3/h": Decimal("1") / Decimal("3600"),
+    "nm3/hour": Decimal("1") / Decimal("3600"),
+    "normal m3/h": Decimal("1") / Decimal("3600"),
+    "normal m3/hour": Decimal("1") / Decimal("3600"),
+    "nm³/h": Decimal("1") / Decimal("3600"),
+    "nm³/hour": Decimal("1") / Decimal("3600"),
+}
+
+MOLECULAR_WEIGHT_TO_KG_PER_KMOL = {
+    "kg/kmol": Decimal("1"),
+    "g/mol": Decimal("1"),
+    "kg/mol": Decimal("1000"),
+}
+
+MOLAR_GAS_CONSTANT_PA_M3_PER_KMOL_K = Decimal("8314.46261815324")
+TEMPERATURE_TO_KELVIN = {
+    "k": (Decimal("1"), Decimal("0")),
+    "kelvin": (Decimal("1"), Decimal("0")),
+    "c": (Decimal("1"), Decimal("273.15")),
+    "degc": (Decimal("1"), Decimal("273.15")),
+    "°c": (Decimal("1"), Decimal("273.15")),
+    "celsius": (Decimal("1"), Decimal("273.15")),
+}
+PRESSURE_TO_PASCAL = {
+    "pa(a)": Decimal("1"),
+    "pa absolute": Decimal("1"),
+    "kpa(a)": Decimal("1000"),
+    "kpa absolute": Decimal("1000"),
+    "bar(a)": Decimal("100000"),
+    "bara": Decimal("100000"),
+    "bar absolute": Decimal("100000"),
+    "atm": Decimal("101325"),
+    "atm(a)": Decimal("101325"),
+}
+CO2_MOLAR_MASS_SOURCE = (
+    "NIST Chemistry WebBook SRD 69, Carbon dioxide (CAS 124-38-9), "
+    "molecular weight 44.0095 g/mol"
+)
 
 
 def input_hash(snapshot: dict[str, Any]) -> str:
@@ -89,12 +169,29 @@ def _base_sources() -> list[dict[str, str]]:
 
 
 def method_for(calculation_type: str) -> dict[str, Any]:
+    if calculation_type == "industrial_case":
+        return {
+            "equation": "CO2 capture = hourly CO2 emission * capture fraction; annual quantities = hourly rates * operating hours; inventory = bed volume * bulk density.",
+            "output_units": "Nm3/h, m3/h, kg/h, tonne/year, tonne, kW, MWth, and USD as explicitly labelled",
+            "calculation_version": INDUSTRIAL_CALCULATION_VERSION,
+            "scope": "Excel cement benchmark source case; steady-state preliminary engineering accounting",
+        }
     if calculation_type in {"process_basis", "mass_balance"}:
         return {
             "equation": "component_mass_flow = total_gas_mass_flow * component_mass_fraction",
             "closure": "sum(component_mass_fraction) compared with 1.000000",
             "output_units": "kg/s and fraction",
             "calculation_version": CALCULATION_VERSION,
+        }
+    if calculation_type == "molar_balance":
+        return {
+            "equation": "n_dot = V_dot * P_ref / (R * T_ref)",
+            "equation_ids": ["EQ-GAS-IDEAL-001"],
+            "equation_versions": {"EQ-GAS-IDEAL-001": "1.0.0"},
+            "component_flow": "component_molar_flow = total_molar_flow * component_mole_fraction",
+            "output_units": "kmol/s and mole fraction",
+            "calculation_version": CALCULATION_VERSION,
+            "scope": "Normal-volume ideal-gas molar balance; mixture mass is not inferred.",
         }
     if calculation_type == "co2_capture":
         return {
@@ -104,8 +201,8 @@ def method_for(calculation_type: str) -> dict[str, Any]:
         }
     if calculation_type == "adsorbent_working_capacity":
         return {
-            "equation": "working_capacity = adsorption_capacity - regeneration_capacity",
-            "output_units": "same explicitly stated capacity unit",
+            "equation": "Use a directly supplied cyclic working capacity, or adsorption_capacity - regeneration_capacity when both are supplied on a comparable basis.",
+            "output_units": "mol/kg",
             "calculation_version": "mp7-adsorbent-1.0",
         }
     if calculation_type == "adsorbent_inventory":
@@ -168,12 +265,24 @@ def method_for(calculation_type: str) -> dict[str, Any]:
 
 
 def assumptions_for(calculation_type: str) -> list[dict[str, str]]:
-    if calculation_type in {"process_basis", "mass_balance", "co2_capture"}:
+    if calculation_type == "industrial_case":
+        return [{
+            "classification": "engineering_assumption",
+            "statement": "Industrial source inputs are loaded read-only from the Excel cement benchmark workbook; calculations retain source values separately from assumptions and computed results.",
+            "limitation": "Missing empirical coefficients and lifecycle inputs remain explicit blockers or warnings.",
+        }]
+    if calculation_type in {"process_basis", "mass_balance", "co2_capture", "molar_balance"}:
+        if calculation_type == "molar_balance":
+            return [{
+                "classification": "engineering_assumption",
+                "statement": "Normal volumetric flow is converted to molar flow only with the explicitly supplied absolute reference temperature and pressure.",
+                "limitation": "Ideal-gas conversion is used; total mixture mass is not inferred without molecular weights for all components.",
+            }]
         return [
             {
                 "classification": "engineering_assumption",
-                "statement": "Component inputs are mass fractions or explicitly declared weight percentages on the stated composition basis.",
-                "limitation": "No mole-mass conversion is inferred.",
+                "statement": "Explicit mass, mole, and volume composition units are normalized on the stated wet or dry basis.",
+                "limitation": "Full mixture mass conversion requires a molecular weight for every component; CO2 molar flow uses the NIST CO2 molecular weight. Normal-volume flow conversion requires explicit absolute reference conditions.",
             },
             {
                 "classification": "engineering_assumption",
@@ -187,7 +296,9 @@ def assumptions_for(calculation_type: str) -> list[dict[str, str]]:
             "statement": "Energy calculations remain unavailable until enthalpy or heat-capacity data, reference states, and heat-loss/duty boundaries are explicit.",
             "limitation": "No temperature-only duty or enthalpy estimate is fabricated.",
         }]
-    if calculation_type in {"adsorbent_working_capacity", "adsorbent_inventory"}:
+    if calculation_type == "phase1_integrity_chain":
+        response["calculation_version"] = "phase2-energy-annualization-1.0"
+    elif calculation_type in {"adsorbent_working_capacity", "adsorbent_inventory"}:
         return [{
             "classification": "engineering_assumption",
             "statement": "The result is a preliminary material-accounting calculation using only explicitly supplied adsorbent basis values.",
@@ -213,6 +324,22 @@ def assumptions_for(calculation_type: str) -> list[dict[str, str]]:
 
 
 def sources_for(calculation_type: str) -> list[dict[str, str]]:
+    if calculation_type == "industrial_case":
+        return [{
+            "reference": "industrial_data/CO2_Capture_Verified_Benchmark_Data (1).xlsx",
+            "source_id": "WORKBOOK-1",
+            "purpose": "Excel cement benchmark flue-gas, material, process, energy, and TEA inputs",
+            "limitations": "Source measurements are distinguished from calculation assumptions; source validity and engineering design certification are not implied.",
+        }]
+    if calculation_type == "molar_balance":
+        return _base_sources() + [{
+            "reference": "Flowers, P.; Theopold, K.; Langley, R.; Robinson, W. R. Chemistry 2e",
+            "source_id": "OPENSTAX-CHEMISTRY-2E",
+            "purpose": "Ideal-gas relationship used to convert volumetric flow at an explicit reference state to molar flow",
+            "url": "https://openstax.org/books/chemistry-2e/pages/9-2-relating-pressure-volume-amount-and-temperature-the-ideal-gas-law",
+            "source_location": "Section 9.2, 'The Ideal Gas Law'; Example 9.9",
+            "limitations": "The source gives qualitative low-pressure/high-temperature applicability guidance but no numerical validity limits; an ideal-gas approximation is not a real-gas EOS.",
+        }]
     if calculation_type in {"process_basis", "mass_balance", "co2_capture"}:
         return _base_sources()
     if calculation_type in {"carbon_accounting", "emissions", "capture_optimization", "economics"}:
@@ -244,7 +371,52 @@ def sources_for(calculation_type: str) -> list[dict[str, str]]:
     }]
 
 
-def _composition(snapshot: dict[str, Any]) -> tuple[list[dict[str, Any]], list[str], list[str]]:
+def _composition_unit(unit: str) -> tuple[str | None, Decimal | None, str | None]:
+    explicit_basis = None
+    clean_unit = unit
+    if "dry" in unit:
+        explicit_basis = "dry"
+        clean_unit = unit.replace("dry", "").strip()
+    elif "wet" in unit:
+        explicit_basis = "wet"
+        clean_unit = unit.replace("wet", "").strip()
+    mass_factor = FRACTION_FACTORS.get(clean_unit)
+    if mass_factor is not None:
+        return "mass", mass_factor, explicit_basis
+    mole_factor = VOLUME_MOLE_FRACTION_FACTORS.get(clean_unit)
+    if mole_factor is not None:
+        return "mole", mole_factor, explicit_basis
+    return None, None, explicit_basis
+
+
+def _component_molar_masses(
+    snapshot: dict[str, Any],
+    component_codes: list[str],
+) -> tuple[dict[str, Decimal], list[str]]:
+    raw_molar_masses = _analysis(snapshot).get("molar_masses")
+    raw_molar_masses = raw_molar_masses if isinstance(raw_molar_masses, dict) else {}
+    values: dict[str, Decimal] = {}
+    missing: list[str] = []
+    for code in component_codes:
+        item = raw_molar_masses.get(code)
+        if not isinstance(item, dict):
+            missing.append(f"analysis_inputs.molar_masses.{code}.value/unit")
+            continue
+        value = _decimal(item.get("value"))
+        unit = _normalize_unit(item.get("unit"))
+        factor = MOLECULAR_WEIGHT_TO_KG_PER_KMOL.get(unit)
+        if value is None or value <= 0 or factor is None:
+            missing.append(f"analysis_inputs.molar_masses.{code}.value/unit")
+            continue
+        values[code] = value * factor
+    return values, list(dict.fromkeys(missing))
+
+
+def _composition(
+    snapshot: dict[str, Any],
+    *,
+    require_mass_fraction: bool,
+) -> tuple[list[dict[str, Any]], list[str], list[str]]:
     stream = snapshot.get("gas_stream")
     if not isinstance(stream, dict):
         return [], ["gas_stream"], ["No gas stream is selected in the scenario."]
@@ -255,11 +427,12 @@ def _composition(snapshot: dict[str, Any]) -> tuple[list[dict[str, Any]], list[s
     missing: list[str] = []
     warnings: list[str] = []
     normalized: list[dict[str, Any]] = []
+    input_bases: set[str] = set()
+    component_basis = str(stream.get("composition_basis") or "unknown").casefold()
     for component in components:
         code = str(component.get("component_code", "")).strip().casefold()
         value = _decimal(component.get("value"))
         unit = _normalize_unit(component.get("unit"))
-        factor = FRACTION_FACTORS.get(unit)
         if not code:
             continue
         if value is None:
@@ -269,21 +442,295 @@ def _composition(snapshot: dict[str, Any]) -> tuple[list[dict[str, Any]], list[s
             missing.append(f"components.{code}.value")
             warnings.append(f"Component {code} value is negative.")
             continue
-        if factor is None:
+        input_basis, factor, explicit_basis = _composition_unit(unit)
+        if input_basis is None or factor is None:
             missing.append(f"components.{code}.unit")
-            warnings.append(f"Unsupported or missing mass-fraction unit for component {code}.")
+            warnings.append(f"Unsupported composition unit for component {code}.")
             continue
         fraction = value * factor
         if fraction > 1:
-            warnings.append(f"Component {code} mass fraction exceeds 1.000000.")
+            warnings.append(f"Component {code} fraction exceeds 1.000000.")
             missing.append(f"components.{code}.value")
             continue
-        normalized.append({"component_code": code, "value": _decimal_text(value), "fraction": _decimal_text(fraction)})
+        if explicit_basis is not None and component_basis != explicit_basis:
+            missing.append(f"components.{code}.basis")
+            warnings.append(
+                f"Component {code} is stated on a {explicit_basis} basis, "
+                f"but the gas stream is {component_basis}."
+            )
+        input_bases.add(input_basis)
+        normalized.append({
+            "component_code": code,
+            "original_value": _decimal_text(value),
+            "original_unit": str(component.get("unit") or ""),
+            "input_basis": input_basis,
+            "fraction": _decimal_text(fraction),
+            "mole_fraction": _decimal_text(fraction) if input_basis == "mole" else None,
+            "mass_fraction": _decimal_text(fraction) if input_basis == "mass" else None,
+        })
+
+    if len(input_bases) > 1:
+        missing.append("components.composition_basis.consistent")
+        warnings.append("Mass-based and mole/volume-based component values cannot be mixed.")
+    if input_bases:
+        input_basis = next(iter(input_bases)) if len(input_bases) == 1 else None
+        fraction_sum = sum(
+            Decimal(item["fraction"]) for item in normalized
+        )
+        closure_tolerance = Decimal("0.02")
+        if abs(fraction_sum - Decimal("1")) > closure_tolerance:
+            closure_name = "component_mass_fraction_sum" if input_basis == "mass" else "component_mole_fraction_sum"
+            missing.append(closure_name)
+            warnings.append(
+                f"Component {input_basis or 'composition'} fractions sum to "
+                f"{fraction_sum:.6f}, not 1.000000."
+            )
+        elif abs(fraction_sum - Decimal("1")) > Decimal("0.000001"):
+            warnings.append(
+                f"Component fractions sum to {fraction_sum:.6f}; they were normalized to 1.000000 for this preliminary balance."
+            )
+            for item in normalized:
+                item["fraction"] = _decimal_text(
+                    Decimal(item["fraction"]) / fraction_sum
+                )
+                if item["mole_fraction"] is not None:
+                    item["mole_fraction"] = item["fraction"]
+                if item["mass_fraction"] is not None:
+                    item["mass_fraction"] = item["fraction"]
+            fraction_sum = Decimal("1")
+        if input_basis == "mole" and require_mass_fraction:
+            molar_masses, molar_missing = _component_molar_masses(
+                snapshot,
+                [item["component_code"] for item in normalized],
+            )
+            missing.extend(molar_missing)
+            if not molar_missing:
+                mean_molecular_weight = sum(
+                    Decimal(item["mole_fraction"]) * molar_masses[item["component_code"]]
+                    for item in normalized
+                )
+                for item in normalized:
+                    mass_fraction = (
+                        Decimal(item["mole_fraction"])
+                        * molar_masses[item["component_code"]]
+                        / mean_molecular_weight
+                    )
+                    item["mass_fraction"] = _decimal_text(mass_fraction)
+                    item["fraction"] = _decimal_text(mass_fraction)
+        elif input_basis == "mass":
+            molar_masses, _ = _component_molar_masses(
+                snapshot,
+                [item["component_code"] for item in normalized],
+            )
+            if len(molar_masses) == len(normalized):
+                molar_basis = {
+                    item["component_code"]: Decimal(item["mass_fraction"])
+                    / molar_masses[item["component_code"]]
+                    for item in normalized
+                }
+                total_molar_basis = sum(molar_basis.values())
+                for item in normalized:
+                    item["mole_fraction"] = _decimal_text(
+                        molar_basis[item["component_code"]] / total_molar_basis
+                    )
     return normalized, list(dict.fromkeys(missing)), warnings
 
 
+def _flow_reference_state(
+    snapshot: dict[str, Any],
+    conditions: dict[str, Any],
+) -> tuple[Decimal | None, Decimal | None, list[str], list[str], dict[str, Any]]:
+    analysis = _analysis(snapshot)
+    missing: list[str] = []
+    warnings: list[str] = []
+    measurements: dict[str, Any] = {}
+    converted: dict[str, Decimal | None] = {}
+    for key, unit_map, conversion_name in (
+        ("flow_reference_temperature", TEMPERATURE_TO_KELVIN, "temperature_kelvin"),
+        ("flow_reference_pressure", PRESSURE_TO_PASCAL, "pressure_pascal"),
+    ):
+        raw = analysis.get(key)
+        if not isinstance(raw, dict):
+            raw = conditions.get(key)
+        raw = raw if isinstance(raw, dict) else {}
+        value = _decimal(raw.get("value"))
+        unit = _normalize_unit(raw.get("unit"))
+        factor = unit_map.get(unit)
+        field_path = f"conditions.{key}"
+        if value is None or factor is None:
+            missing.append(f"{field_path}.value/unit")
+            converted[conversion_name] = None
+        elif conversion_name == "temperature_kelvin":
+            converted_value = value * factor[0] + factor[1]
+            if converted_value <= 0:
+                missing.append(f"{field_path}.positive_kelvin")
+                warnings.append("Normal-volume reference temperature must be above absolute zero.")
+                converted_value = None
+            converted[conversion_name] = converted_value
+        else:
+            converted_value = value * factor
+            if converted_value <= 0:
+                missing.append(f"{field_path}.positive_absolute")
+                warnings.append("Normal-volume reference pressure must be positive and absolute.")
+                converted_value = None
+            converted[conversion_name] = converted_value
+        measurements[key] = {
+            "value": raw.get("value"),
+            "unit": raw.get("unit"),
+            "source_reference": raw.get("source_reference") or raw.get("source"),
+            "classification": raw.get("data_classification", "user_input"),
+            "converted_value": (
+                _decimal_text(converted[conversion_name])
+                if converted.get(conversion_name) is not None
+                else None
+            ),
+            "converted_unit": (
+                "K" if conversion_name == "temperature_kelvin" else "Pa(a)"
+            ),
+        }
+    return (
+        converted["temperature_kelvin"],
+        converted["pressure_pascal"],
+        missing,
+        warnings,
+        measurements,
+    )
+
+
+def calculate_molar_balance(snapshot: dict[str, Any]) -> dict[str, Any]:
+    components, missing, warnings = _composition(
+        snapshot,
+        require_mass_fraction=False,
+    )
+    stream = snapshot.get("gas_stream")
+    if not isinstance(stream, dict):
+        missing.append("gas_stream")
+        conditions: dict[str, Any] = {}
+    else:
+        raw_conditions = stream.get("conditions")
+        conditions = raw_conditions if isinstance(raw_conditions, dict) else {}
+
+    flow = conditions.get("gas_flow_rate")
+    flow_value = _decimal(flow.get("value")) if isinstance(flow, dict) else None
+    flow_unit = _normalize_unit(flow.get("unit")) if isinstance(flow, dict) else ""
+    volume_factor = NORMAL_VOLUME_FLOW_TO_M3_S.get(flow_unit)
+    if flow_value is None or flow_value <= 0:
+        missing.append("conditions.gas_flow_rate.value")
+        warnings.append("Gas flow rate must be positive.")
+    elif volume_factor is None:
+        missing.append("conditions.gas_flow_rate.unit")
+        warnings.append("Molar-flow balance requires an explicitly normalized volumetric gas-flow unit.")
+
+    if not components:
+        missing.append("gas_stream.components")
+    missing_mole_fractions = [
+        item["component_code"]
+        for item in components
+        if item.get("mole_fraction") is None
+    ]
+    if missing_mole_fractions:
+        _, molar_missing = _component_molar_masses(snapshot, missing_mole_fractions)
+        missing.extend(molar_missing)
+        if not molar_missing:
+            missing.append("components.mole_fraction")
+
+    temperature_kelvin, pressure_pascal, state_missing, state_warnings, reference_state = (
+        _flow_reference_state(snapshot, conditions)
+    )
+    missing.extend(state_missing)
+    warnings.extend(state_warnings)
+    basis = stream.get("composition_basis") if isinstance(stream, dict) else None
+    if basis not in {"wet", "dry"}:
+        missing.append("gas_stream.composition_basis")
+        warnings.append("Composition basis must be wet or dry.")
+
+    if missing:
+        return _blocked_response(
+            "molar_balance",
+            snapshot,
+            list(dict.fromkeys(missing)),
+            list(dict.fromkeys(warnings)),
+        )
+
+    if flow_value is None or volume_factor is None or temperature_kelvin is None or pressure_pascal is None:
+        return _blocked_response(
+            "molar_balance",
+            snapshot,
+            ["conditions.gas_flow_rate", "conditions.flow_reference_state"],
+            warnings,
+        )
+
+    volumetric_flow_m3_s = flow_value * volume_factor
+    total_molar_flow = (
+        volumetric_flow_m3_s
+        * pressure_pascal
+        / (MOLAR_GAS_CONSTANT_PA_M3_PER_KMOL_K * temperature_kelvin)
+    )
+    component_rows = [
+        {
+            "component_code": item["component_code"],
+            "mole_fraction": item["mole_fraction"],
+            "molar_flow_kmol_s": _decimal_text(
+                total_molar_flow * Decimal(item["mole_fraction"])
+            ),
+        }
+        for item in components
+    ]
+    fraction_sum = sum(Decimal(item["mole_fraction"]) for item in components)
+    return {
+        "calculation_type": "molar_balance",
+        "status": "ready",
+        "missing_inputs": [],
+        "warnings": list(dict.fromkeys(warnings + [
+            "This is a molar component balance; total mixture mass flow is not inferred without molecular weights for every component."
+        ])),
+        "results": {
+            "balance_basis": "molar",
+            "composition_basis": basis,
+            "total_gas_molar_flow_kmol_s": _decimal_text(total_molar_flow),
+            "component_molar_flows": component_rows,
+            "component_mole_fraction_sum": _decimal_text(fraction_sum),
+            "closure_absolute": _decimal_text(abs(fraction_sum - Decimal("1"))),
+            "closure_tolerance": "0.000001",
+            "normal_volume_conversion": {
+                "original_value": _decimal_text(flow_value),
+                "original_unit": str(flow.get("unit") or ""),
+                "volumetric_flow_m3_s": _decimal_text(volumetric_flow_m3_s),
+                "total_molar_flow_kmol_s": _decimal_text(total_molar_flow),
+                "reference_state": reference_state,
+                "equation": "n_dot = V_dot * P_ref / (R * T_ref)",
+                "assumption": "Ideal gas at the explicitly supplied Nm3 reference state.",
+            },
+            "co2_mass_flow_kg_s": next(
+                (
+                    _decimal_text(
+                        total_molar_flow
+                        * Decimal(item["mole_fraction"])
+                        * CO2_MOLAR_MASS_KG_PER_KMOL
+                    )
+                    for item in components
+                    if item["component_code"] == "co2"
+                ),
+                None,
+            ),
+            "co2_molar_mass_kg_per_kmol": _decimal_text(CO2_MOLAR_MASS_KG_PER_KMOL),
+        },
+        "method": method_for("molar_balance"),
+        "assumptions": assumptions_for("molar_balance"),
+        "sources": sources_for("molar_balance") + [{
+            "reference": CO2_MOLAR_MASS_SOURCE,
+            "source_id": "NIST-SRD-69-CO2-MW",
+            "purpose": "Convert CO2 molar flow to mass flow",
+            "limitations": "Used only for the CO2 component; no mixture molecular weight is inferred.",
+        }],
+    }
+
+
 def calculate_process_basis(snapshot: dict[str, Any]) -> dict[str, Any]:
-    _, missing, warnings = _composition(snapshot)
+    components, missing, warnings = _composition(
+        snapshot,
+        require_mass_fraction=False,
+    )
     stream = snapshot.get("gas_stream")
     if not isinstance(stream, dict):
         missing.append("gas_stream")
@@ -297,7 +744,20 @@ def calculate_process_basis(snapshot: dict[str, Any]) -> dict[str, Any]:
         "warnings": warnings,
         "results": {
             "composition_basis": stream["composition_basis"],
-            "preliminary_state": "Component mass-fraction inputs are structurally consistent.",
+            "component_input_basis": (
+                components[0]["input_basis"] if components else None
+            ),
+            "component_fractions": [
+                {
+                    "component_code": item["component_code"],
+                    "value": item["fraction"],
+                    "unit": "mass fraction" if item["input_basis"] == "mass" else "mole fraction",
+                    "original_value": item["original_value"],
+                    "original_unit": item["original_unit"],
+                }
+                for item in components
+            ],
+            "preliminary_state": "Component fractions are valid on the stated input basis.",
         },
         "method": method_for("process_basis"),
         "assumptions": assumptions_for("process_basis"),
@@ -306,8 +766,13 @@ def calculate_process_basis(snapshot: dict[str, Any]) -> dict[str, Any]:
 
 
 def calculate_mass_balance(snapshot: dict[str, Any]) -> dict[str, Any]:
-    components, missing, warnings = _composition(snapshot)
+    components, missing, warnings = _composition(
+        snapshot,
+        require_mass_fraction=True,
+    )
     stream = snapshot.get("gas_stream")
+    total_kg_s: Decimal | None = None
+    flow_conversion: dict[str, str] | None = None
     if not isinstance(stream, dict):
         missing.append("gas_stream")
     else:
@@ -319,111 +784,227 @@ def calculate_mass_balance(snapshot: dict[str, Any]) -> dict[str, Any]:
             flow_value = _decimal(flow.get("value"))
             flow_unit = _normalize_unit(flow.get("unit"))
             flow_factor = FLOW_TO_KG_S.get(flow_unit)
+            volume_factor = NORMAL_VOLUME_FLOW_TO_M3_S.get(flow_unit)
             if flow_value is None or flow_value <= 0:
                 missing.append("conditions.gas_flow_rate.value")
                 warnings.append("Gas flow rate must be positive.")
-            elif flow_factor is None:
+            elif flow_factor is not None:
+                total_kg_s = flow_value * flow_factor
+            elif volume_factor is None:
                 missing.append("conditions.gas_flow_rate.unit")
                 warnings.append("Unsupported or missing gas flow unit.")
             else:
-                total_kg_s = flow_value * flow_factor
-                basis = stream.get("composition_basis")
-                if basis not in {"wet", "dry"}:
-                    missing.append("gas_stream.composition_basis")
-                    warnings.append("Composition basis must be wet or dry.")
-                if not missing:
-                    fraction_sum = sum(Decimal(item["fraction"]) for item in components)
-                    if abs(fraction_sum - Decimal("1")) > Decimal("0.000001"):
-                        missing.append("component_mass_fraction_sum")
-                        warnings.append(
-                            f"Component mass fractions sum to {fraction_sum:.6f}, not 1.000000."
+                (
+                    temperature_kelvin,
+                    pressure_pascal,
+                    state_missing,
+                    state_warnings,
+                    reference_state,
+                ) = _flow_reference_state(snapshot, conditions)
+                missing.extend(state_missing)
+                warnings.extend(state_warnings)
+                molar_masses, molar_missing = _component_molar_masses(
+                    snapshot,
+                    [item["component_code"] for item in components],
+                )
+                missing.extend(molar_missing)
+                if (
+                    temperature_kelvin is not None
+                    and pressure_pascal is not None
+                    and len(molar_masses) == len(components)
+                ):
+                    if all(item.get("mole_fraction") is not None for item in components):
+                        mean_molecular_weight = sum(
+                            Decimal(item["mole_fraction"])
+                            * molar_masses[item["component_code"]]
+                            for item in components
                         )
                     else:
-                        component_flows = [
-                            {
-                                "component_code": item["component_code"],
-                                "mass_flow_kg_s": _decimal_text(total_kg_s * Decimal(item["fraction"])),
-                            }
+                        molar_basis = {
+                            item["component_code"]: Decimal(item["mass_fraction"])
+                            / molar_masses[item["component_code"]]
                             for item in components
-                        ]
-                        molar_masses = _analysis(snapshot).get("molar_masses")
-                        molar_rows: list[dict[str, str]] = []
-                        total_molar_flow: Decimal | None = None
-                        if isinstance(molar_masses, dict):
-                            molar_values: list[tuple[str, Decimal, Decimal]] = []
-                            for item in components:
-                                molecular_weight = molar_masses.get(item["component_code"])
-                                if not isinstance(molecular_weight, dict):
-                                    continue
-                                molecular_weight_value = _decimal(molecular_weight.get("value"))
-                                molecular_weight_unit = _normalize_unit(molecular_weight.get("unit"))
-                                if molecular_weight_value is None or molecular_weight_value <= 0 or molecular_weight_unit not in {"kg/kmol", "g/mol"}:
-                                    continue
-                                kg_per_mol = molecular_weight_value / Decimal("1000")
-                                fraction = Decimal(item["fraction"])
-                                molar_fraction_basis = fraction / kg_per_mol
-                                molar_values.append((item["component_code"], fraction, molar_fraction_basis))
-                            if len(molar_values) == len(components):
-                                molar_basis_sum = sum((row[2] for row in molar_values), Decimal("0"))
-                                if molar_basis_sum > 0:
-                                    total_molar_flow = total_kg_s * molar_basis_sum / Decimal("1000")
-                                    for code, _, molar_basis in molar_values:
-                                        mole_fraction = molar_basis / molar_basis_sum
-                                        molar_rows.append({
-                                            "component_code": code,
-                                            "mole_fraction": _decimal_text(mole_fraction),
-                                            "molar_flow_kmol_s": _decimal_text(total_molar_flow * mole_fraction),
-                                        })
-                        return {
-                            "calculation_type": "mass_balance",
-                            "status": "ready",
-                            "missing_inputs": [],
-                            "warnings": warnings,
-                            "results": {
-                                "composition_basis": basis,
-                                "total_gas_mass_flow_kg_s": _decimal_text(total_kg_s),
-                                "component_mass_flows_kg_s": component_flows,
-                                "component_molar_data": molar_rows,
-                                "total_molar_flow_kmol_s": (
-                                    _decimal_text(total_molar_flow)
-                                    if total_molar_flow is not None
-                                    else None
-                                ),
-                                "component_fraction_sum": _decimal_text(fraction_sum),
-                                "closure_absolute": _decimal_text(abs(fraction_sum - Decimal("1"))),
-                                "closure_tolerance": "0.000001",
-                            },
-                            "method": method_for("mass_balance"),
-                            "assumptions": assumptions_for("mass_balance"),
-                            "sources": sources_for("mass_balance"),
                         }
-    return _blocked_response("mass_balance", snapshot, list(dict.fromkeys(missing)), warnings)
+                        mean_molecular_weight = Decimal("1") / sum(molar_basis.values())
+                    volumetric_flow_m3_s = flow_value * volume_factor
+                    total_kg_s = (
+                        volumetric_flow_m3_s
+                        * pressure_pascal
+                        * mean_molecular_weight
+                        / (MOLAR_GAS_CONSTANT_PA_M3_PER_KMOL_K * temperature_kelvin)
+                    )
+                    flow_conversion = {
+                        "original_value": _decimal_text(flow_value),
+                        "original_unit": str(flow.get("unit") or ""),
+                        "converted_value": _decimal_text(total_kg_s),
+                        "converted_unit": "kg/s",
+                        "reference_temperature_K": _decimal_text(temperature_kelvin),
+                        "reference_pressure_Pa": _decimal_text(pressure_pascal),
+                        "reference_state": reference_state,
+                        "mean_molecular_weight_kg_per_kmol": _decimal_text(mean_molecular_weight),
+                        "method": "ideal-gas equation using the explicitly supplied normal-volume reference state",
+                    }
+        basis = stream.get("composition_basis")
+        if basis not in {"wet", "dry"}:
+            missing.append("gas_stream.composition_basis")
+            warnings.append("Composition basis must be wet or dry.")
+
+    if missing:
+        return _blocked_response(
+            "mass_balance",
+            snapshot,
+            list(dict.fromkeys(missing)),
+            warnings,
+        )
+    if total_kg_s is None:
+        return _blocked_response(
+            "mass_balance",
+            snapshot,
+            ["conditions.gas_flow_rate"],
+            warnings,
+        )
+
+    fraction_sum = sum(Decimal(item["mass_fraction"]) for item in components)
+    component_flows = [
+        {
+            "component_code": item["component_code"],
+            "mass_flow_kg_s": _decimal_text(total_kg_s * Decimal(item["mass_fraction"])),
+        }
+        for item in components
+    ]
+    molar_masses, molar_mass_missing = _component_molar_masses(
+        snapshot,
+        [item["component_code"] for item in components],
+    )
+    molar_rows: list[dict[str, str]] = []
+    total_molar_flow: Decimal | None = None
+    if not molar_mass_missing:
+        molar_basis = {
+            item["component_code"]: Decimal(item["mass_fraction"])
+            / molar_masses[item["component_code"]]
+            for item in components
+        }
+        molar_basis_sum = sum(molar_basis.values())
+        if molar_basis_sum > 0:
+            total_molar_flow = total_kg_s * molar_basis_sum
+            for item in components:
+                code = item["component_code"]
+                mole_fraction = molar_basis[code] / molar_basis_sum
+                molar_rows.append({
+                    "component_code": code,
+                    "mole_fraction": _decimal_text(mole_fraction),
+                    "molar_flow_kmol_s": _decimal_text(total_molar_flow * mole_fraction),
+                })
+    return {
+        "calculation_type": "mass_balance",
+        "status": "ready",
+        "missing_inputs": [],
+        "warnings": warnings,
+        "results": {
+            "composition_basis": basis,
+            "total_gas_mass_flow_kg_s": _decimal_text(total_kg_s),
+            "flow_conversion": flow_conversion,
+            "component_mass_flows_kg_s": component_flows,
+            "component_molar_data": molar_rows,
+            "total_molar_flow_kmol_s": (
+                _decimal_text(total_molar_flow)
+                if total_molar_flow is not None
+                else None
+            ),
+            "component_fraction_sum": _decimal_text(fraction_sum),
+            "closure_absolute": _decimal_text(abs(fraction_sum - Decimal("1"))),
+            "closure_tolerance": "0.000001",
+            "composition_conversion": [
+                {
+                    "component_code": item["component_code"],
+                    "original_value": item["original_value"],
+                    "original_unit": item["original_unit"],
+                    "mole_fraction": item["mole_fraction"],
+                    "mass_fraction": item["mass_fraction"],
+                }
+                for item in components
+            ],
+        },
+        "method": method_for("mass_balance"),
+        "assumptions": assumptions_for("mass_balance"),
+        "sources": sources_for("mass_balance"),
+    }
 
 
 def calculate_co2_capture(snapshot: dict[str, Any]) -> dict[str, Any]:
-    mass_result = calculate_mass_balance(snapshot)
-    if mass_result["status"] != "ready":
-        return _blocked_response(
-            "co2_capture",
-            snapshot,
-            ["co2_mass_flow"] + mass_result["missing_inputs"],
-            mass_result["warnings"] + ["CO2 capture requires a closed component mass balance."],
+    stream = snapshot.get("gas_stream")
+    conditions = stream.get("conditions") if isinstance(stream, dict) else None
+    flow = conditions.get("gas_flow_rate") if isinstance(conditions, dict) else None
+    flow_unit = _normalize_unit(flow.get("unit")) if isinstance(flow, dict) else ""
+    uses_molar_balance = flow_unit in NORMAL_VOLUME_FLOW_TO_M3_S
+    molar_capture_data: dict[str, Any] | None = None
+    capture_warnings: list[str] = []
+    if uses_molar_balance:
+        balance = calculate_molar_balance(snapshot)
+        if balance["status"] != "ready":
+            return _blocked_response(
+                "co2_capture",
+                snapshot,
+                balance["missing_inputs"],
+                balance["warnings"] + ["CO2 capture requires a closed molar component balance."],
+            )
+        co2_molar_row = next(
+            (
+                row
+                for row in balance["results"]["component_molar_flows"]
+                if row["component_code"] == "co2"
+            ),
+            None,
         )
-    co2_row = next(
-        (
-            row
-            for row in mass_result["results"]["component_mass_flows_kg_s"]
-            if row["component_code"] == "co2"
-        ),
-        None,
-    )
-    if co2_row is None:
-        return _blocked_response(
-            "co2_capture",
-            snapshot,
-            ["components.co2.value"],
-            ["No CO2 component is present."],
+        co2_mass_flow = balance["results"]["co2_mass_flow_kg_s"]
+        if co2_molar_row is None or co2_mass_flow is None:
+            return _blocked_response(
+                "co2_capture",
+                snapshot,
+                ["components.co2.value"],
+                ["No CO2 component is present in the gas stream."],
+            )
+        inlet = Decimal(co2_mass_flow)
+        inlet_molar_flow = Decimal(co2_molar_row["molar_flow_kmol_s"])
+        molar_capture_data = {
+            "inlet_co2_molar_flow_kmol_s": _decimal_text(inlet_molar_flow),
+            "co2_molar_mass_kg_per_kmol": _decimal_text(
+                CO2_MOLAR_MASS_KG_PER_KMOL
+            ),
+            "normal_volume_conversion": balance["results"][
+                "normal_volume_conversion"
+            ],
+        }
+        capture_warnings.extend(balance["warnings"])
+    else:
+        mass_result = calculate_mass_balance(snapshot)
+        if mass_result["status"] != "ready":
+            return _blocked_response(
+                "co2_capture",
+                snapshot,
+                ["co2_mass_flow"] + mass_result["missing_inputs"],
+                mass_result["warnings"]
+                + ["CO2 capture requires a closed component mass balance."],
+            )
+        co2_row = next(
+            (
+                row
+                for row in mass_result["results"]["component_mass_flows_kg_s"]
+                if row["component_code"] == "co2"
+            ),
+            None,
         )
+        if co2_row is None:
+            return _blocked_response(
+                "co2_capture",
+                snapshot,
+                ["components.co2.value"],
+                ["No CO2 component is present."],
+            )
+        inlet = Decimal(co2_row["mass_flow_kg_s"])
+        inlet_molar_flow = None
+        capture_warnings.extend(mass_result["warnings"])
+
     overrides = snapshot.get("operating_overrides") or {}
     capture = overrides.get("co2_capture_fraction")
     if capture is None:
@@ -453,9 +1034,18 @@ def calculate_co2_capture(snapshot: dict[str, Any]) -> dict[str, Any]:
             ["operating_overrides.co2_capture_fraction.value"],
             ["Capture fraction exceeds 1.000000."],
         )
-    inlet = Decimal(co2_row["mass_flow_kg_s"])
     captured = inlet * fraction
     outlet = inlet - captured
+    captured_molar_flow = (
+        inlet_molar_flow * fraction
+        if inlet_molar_flow is not None
+        else None
+    )
+    outlet_molar_flow = (
+        inlet_molar_flow * (Decimal("1") - fraction)
+        if inlet_molar_flow is not None
+        else None
+    )
     product_flow = captured
     product_override = snapshot.get("operating_overrides", {}).get("co2_product_mass_flow")
     if isinstance(product_override, dict):
@@ -488,14 +1078,29 @@ def calculate_co2_capture(snapshot: dict[str, Any]) -> dict[str, Any]:
         "calculation_type": "co2_capture",
         "status": "ready",
         "missing_inputs": [],
-        "warnings": [
+        "warnings": list(dict.fromkeys(capture_warnings + [
             "This is a single-pass steady-state CO2 mass-accounting result, not a validated process performance claim."
-        ],
+        ])),
         "results": {
             "inlet_co2_mass_flow_kg_s": _decimal_text(inlet),
+            "inlet_co2_molar_flow_kmol_s": (
+                _decimal_text(inlet_molar_flow)
+                if inlet_molar_flow is not None
+                else None
+            ),
             "capture_fraction": _decimal_text(fraction),
             "captured_co2_mass_flow_kg_s": _decimal_text(captured),
+            "captured_co2_molar_flow_kmol_s": (
+                _decimal_text(captured_molar_flow)
+                if captured_molar_flow is not None
+                else None
+            ),
             "outlet_co2_mass_flow_kg_s": _decimal_text(outlet),
+            "outlet_co2_molar_flow_kmol_s": (
+                _decimal_text(outlet_molar_flow)
+                if outlet_molar_flow is not None
+                else None
+            ),
             "co2_recovery_fraction": _decimal_text(recovery_fraction),
             "co2_removal_efficiency_percent": _decimal_text(fraction * Decimal("100")),
             "co2_product_flow_kg_s": _decimal_text(product_flow),
@@ -503,10 +1108,34 @@ def calculate_co2_capture(snapshot: dict[str, Any]) -> dict[str, Any]:
             "co2_balance_closure_kg_s": _decimal_text(co2_closure_absolute),
             "co2_balance_tolerance_kg_s": "0.000001",
             "co2_product_purity": product_purity,
+            "flow_basis": "molar" if uses_molar_balance else "mass",
+            "molar_conversion": molar_capture_data,
         },
-        "method": method_for("co2_capture"),
+        "method": {
+            **method_for("co2_capture"),
+            **(
+                {
+                    "inlet_basis": "molar flow at an explicitly supplied normal-volume reference state",
+                    "co2_mass_conversion": "CO2 molar flow * NIST CO2 molecular weight",
+                    "equation_ids": ["EQ-GAS-IDEAL-001"],
+                    "equation_versions": {"EQ-GAS-IDEAL-001": "1.0.0"},
+                    "limitation": "No total gas mass flow or mixture molecular weight is inferred.",
+                }
+                if uses_molar_balance
+                else {}
+            ),
+        },
         "assumptions": assumptions_for("co2_capture"),
-        "sources": sources_for("co2_capture"),
+        "sources": sources_for("co2_capture") + (
+            [{
+                "reference": CO2_MOLAR_MASS_SOURCE,
+                "source_id": "NIST-SRD-69-CO2-MW",
+                "purpose": "Convert CO2 molar flow to mass flow",
+                "limitations": "Used only for the CO2 component; no mixture molecular weight is inferred.",
+            }]
+            if uses_molar_balance
+            else []
+        ),
     }
 
 
@@ -748,9 +1377,18 @@ def calculate_adsorbent_degradation(snapshot: dict[str, Any]) -> dict[str, Any]:
 
 
 def calculate_process_chain(snapshot: dict[str, Any]) -> dict[str, Any]:
+    stream = snapshot.get("gas_stream")
+    conditions = stream.get("conditions") if isinstance(stream, dict) else None
+    flow = conditions.get("gas_flow_rate") if isinstance(conditions, dict) else None
+    flow_unit = _normalize_unit(flow.get("unit")) if isinstance(flow, dict) else ""
+    balance_type = (
+        "molar_balance"
+        if flow_unit in NORMAL_VOLUME_FLOW_TO_M3_S
+        else "mass_balance"
+    )
     stages = [
         "process_basis",
-        "mass_balance",
+        balance_type,
         "co2_capture",
         "adsorbent_working_capacity",
         "adsorbent_inventory",
@@ -773,7 +1411,7 @@ def calculate_process_chain(snapshot: dict[str, Any]) -> dict[str, Any]:
 
     core = [
         "process_basis",
-        "mass_balance",
+        balance_type,
         "co2_capture",
         "adsorbent_working_capacity",
         "adsorbent_inventory",
@@ -821,10 +1459,19 @@ def calculate_process_chain(snapshot: dict[str, Any]) -> dict[str, Any]:
 
 
 def calculate_process_run(snapshot: dict[str, Any]) -> dict[str, Any]:
-    mass = calculate_mass_balance(snapshot)
+    stream = snapshot.get("gas_stream")
+    conditions = stream.get("conditions") if isinstance(stream, dict) else None
+    flow = conditions.get("gas_flow_rate") if isinstance(conditions, dict) else None
+    flow_unit = _normalize_unit(flow.get("unit")) if isinstance(flow, dict) else ""
+    balance_type = (
+        "molar_balance"
+        if flow_unit in NORMAL_VOLUME_FLOW_TO_M3_S
+        else "mass_balance"
+    )
+    balance = calculate_engineering(balance_type, snapshot)
     capture = calculate_co2_capture(snapshot)
     unit_operations: dict[str, dict[str, Any]] = {
-        "mass_balance": mass,
+        balance_type: balance,
         "co2_capture": capture,
     }
     missing: list[str] = []
@@ -833,32 +1480,52 @@ def calculate_process_run(snapshot: dict[str, Any]) -> dict[str, Any]:
         missing.extend(result["missing_inputs"])
         warnings.extend(result["warnings"])
 
-    if mass["status"] == "ready" and capture["status"] == "ready":
-        component_balance = mass["results"]["component_fraction_sum"]
-        closure = mass["results"]["closure_absolute"]
+    if balance["status"] == "ready" and capture["status"] == "ready":
+        component_balance_key = (
+            "component_mole_fraction_sum"
+            if balance_type == "molar_balance"
+            else "component_fraction_sum"
+        )
+        component_balance = balance["results"][component_balance_key]
+        closure = balance["results"]["closure_absolute"]
         unit_operations["validation"] = {
             "status": "ready",
             "component_fraction_sum": component_balance,
+            "composition_basis": (
+                "molar" if balance_type == "molar_balance" else "mass"
+            ),
             "closure_absolute": closure,
             "closure_tolerance": "0.000001",
         }
         if abs(Decimal(component_balance) - Decimal("1")) > Decimal("0.000001"):
             missing.append("process_run.component_balance")
 
-    status = "ready" if mass["status"] == "ready" and capture["status"] == "ready" else "blocked"
+    status = "ready" if balance["status"] == "ready" and capture["status"] == "ready" else "blocked"
     return {
         "calculation_type": "process_run",
         "status": status,
         "missing_inputs": list(dict.fromkeys(missing)),
         "warnings": list(dict.fromkeys(warnings + [
-            "Steady-state executable process accounting only.",
+            (
+                "Steady-state molar component and CO2 mass accounting only; total mixture mass flow is not inferred."
+                if balance_type == "molar_balance"
+                else "Steady-state executable process accounting only."
+            ),
             "No dynamic simulation or validated digital twin is claimed.",
         ])),
         "results": unit_operations,
         "method": {
-            "sequence": ["validate composition", "close mass balance", "calculate inlet/outlet CO2"],
+            "sequence": ["validate composition", f"close {balance_type}", "calculate inlet/outlet CO2"],
             "calculation_version": "engineering-core-1.0",
             "scope": "steady-state material accounting",
+            **(
+                {
+                    "equation_ids": ["EQ-GAS-IDEAL-001"],
+                    "equation_versions": {"EQ-GAS-IDEAL-001": "1.0.0"},
+                }
+                if balance_type == "molar_balance"
+                else {}
+            ),
         },
         "assumptions": assumptions_for("process_run"),
         "sources": sources_for("process_run"),
@@ -866,6 +1533,32 @@ def calculate_process_run(snapshot: dict[str, Any]) -> dict[str, Any]:
 
 
 def calculate_equipment_sizing(snapshot: dict[str, Any]) -> dict[str, Any]:
+    from backend.app.services.engineering_phase3 import (
+        calculate_phase3_preliminary_equipment_sizing,
+    )
+
+    analysis = snapshot.get("analysis_inputs")
+    analysis = analysis if isinstance(analysis, dict) else {}
+    equipment = analysis.get("equipment")
+    equipment = equipment if isinstance(equipment, dict) else {}
+    if equipment.get("scope") == "core_amine_capture" or equipment.get("items"):
+        return calculate_phase3_preliminary_equipment_sizing(snapshot)
+    equipment_type = str(equipment.get("type") or "").strip().casefold()
+    phase3_rich_keys = {
+        "absorber": {"superficial_gas_velocity", "packing_height"},
+        "stripper": {"superficial_gas_velocity", "packing_height"},
+        "blower": {"actual_volumetric_flow", "gas_density"},
+        "fan": {"actual_volumetric_flow", "gas_density"},
+        "heat_exchanger": {"hot_in_temperature", "cold_out_temperature"},
+        "lean_rich_heat_exchanger": {"hot_in_temperature", "cold_out_temperature"},
+        "condenser": {"hot_in_temperature", "cooling_out_temperature"},
+        "reboiler": {"steam_temperature", "process_temperature"},
+    }
+    if equipment_type in phase3_rich_keys:
+        required_keys = phase3_rich_keys[equipment_type]
+        if required_keys.intersection(equipment.keys()):
+            return calculate_phase3_preliminary_equipment_sizing(snapshot)
+
     equipment = _analysis(snapshot).get("equipment")
     equipment = equipment if isinstance(equipment, dict) else {}
     equipment_type = str(equipment.get("type") or "").strip().casefold()
@@ -916,7 +1609,7 @@ def calculate_equipment_sizing(snapshot: dict[str, Any]) -> dict[str, Any]:
             missing.append("equipment.log_mean_temperature_difference.value/unit")
         if not missing:
             if duty <= 0 or overall_u <= 0 or delta_t <= 0:
-                missing.append("equipment.heat_exchanger.positive_duty_u_delta_t")
+                missing.append("equipment.heat_exchanger.positive_duty")
                 return _blocked_response("equipment_sizing", snapshot, list(dict.fromkeys(missing)), warnings)
             u_w = overall_u if _normalize_unit(u_unit) == "w/m2 k" else overall_u * Decimal("1000")
             area = duty * Decimal("1000") / (u_w * delta_t)
@@ -959,9 +1652,66 @@ def calculate_equipment_sizing(snapshot: dict[str, Any]) -> dict[str, Any]:
             else:
                 power_kw = density * Decimal("9.80665") * head * flow / eff_fraction / Decimal("1000")
                 results["hydraulic_power_kw_preliminary"] = _decimal_text(power_kw)
+    elif equipment_type in {"blower", "fan"}:
+        flow, flow_unit = mapped("volumetric_flow")
+        pressure, pressure_unit = mapped("pressure_rise")
+        efficiency, efficiency_unit = mapped("efficiency")
+        if flow is None or _normalize_unit(flow_unit) != "m3/s":
+            missing.append("equipment.volumetric_flow.value/unit")
+        if pressure is None or _normalize_unit(pressure_unit) not in {"pa", "kpa", "bar"}:
+            missing.append("equipment.pressure_rise.value/unit")
+        if efficiency is None or _normalize_unit(efficiency_unit) not in {"fraction", "percent", "%"}:
+            missing.append("equipment.efficiency.value/unit")
+        if not missing:
+            pressure_pa = pressure
+            unit = _normalize_unit(pressure_unit)
+            if unit == "kpa":
+                pressure_pa *= Decimal("1000")
+            elif unit == "bar":
+                pressure_pa *= Decimal("100000")
+            eff_fraction = efficiency if _normalize_unit(efficiency_unit) == "fraction" else efficiency / Decimal("100")
+            if flow <= 0 or pressure_pa <= 0 or eff_fraction <= 0 or eff_fraction > 1:
+                missing.append("equipment.blower_physical_range")
+            else:
+                results["shaft_power_kw_preliminary"] = _decimal_text(flow * pressure_pa / eff_fraction / Decimal("1000"))
+    elif equipment_type in {"heater", "cooler", "reboiler"}:
+        duty, duty_unit = mapped("duty")
+        area, area_unit = mapped("heat_transfer_area")
+        if duty is None or _normalize_unit(duty_unit) != "kw":
+            missing.append("equipment.duty.value/unit")
+        if area is not None and _normalize_unit(area_unit) != "m2":
+            missing.append("equipment.heat_transfer_area.value/unit")
+        if duty is not None and duty < 0:
+            missing.append("equipment.heater_cooler.positive_or_zero_duty")
+        if duty is not None and area is not None:
+            results["heat_transfer_area_m2"] = _decimal_text(area)
+        if duty is not None:
+            results["design_duty_kw"] = _decimal_text(duty)
+    elif equipment_type in {"separator", "flash_vessel", "knockout_drum"}:
+        flow, flow_unit = mapped("volumetric_flow")
+        residence, residence_unit = mapped("residence_time")
+        diameter, diameter_unit = mapped("diameter")
+        if flow is None or _normalize_unit(flow_unit) not in {"m3/s", "m3/h"}:
+            missing.append("equipment.volumetric_flow.value/unit")
+        if residence is None or _normalize_unit(residence_unit) not in {"s", "min", "h"}:
+            missing.append("equipment.residence_time.value/unit")
+        if not missing:
+            flow_m3_s = flow if _normalize_unit(flow_unit) == "m3/s" else flow / Decimal("3600")
+            residence_s = residence
+            residence_unit_normalized = _normalize_unit(residence_unit)
+            if residence_unit_normalized == "min":
+                residence_s *= Decimal("60")
+            elif residence_unit_normalized == "h":
+                residence_s *= Decimal("3600")
+            volume = flow_m3_s * residence_s
+            results["liquid_or_gas_volume_m3_preliminary"] = _decimal_text(volume)
+            if diameter is not None and _normalize_unit(diameter_unit) == "m" and diameter > 0:
+                results["diameter_m"] = _decimal_text(diameter)
     else:
         missing.append("equipment.type.supported_type")
-        warnings.append("Supported preliminary types are adsorption_column, heat_exchanger, compressor, and pump.")
+        warnings.append(
+            "Supported preliminary types are adsorption_column, heat_exchanger, compressor, pump, blower/fan, heater/cooler/reboiler, and separator/flash_vessel/knockout_drum."
+        )
 
     if missing:
         return _blocked_response("equipment_sizing", snapshot, list(dict.fromkeys(missing)), warnings)
@@ -1125,6 +1875,89 @@ def calculate_adsorbent_working_capacity(snapshot: dict[str, Any]) -> dict[str, 
     regeneration, regeneration_field = _basis_number(
         snapshot, "adsorbent", "regeneration_capacity"
     )
+    material = snapshot.get("material")
+    material_properties = material.get("properties") if isinstance(material, dict) else None
+    direct_working_capacity = next(
+        (
+            item
+            for item in material_properties
+            if isinstance(item, dict)
+            and "".join(
+                character
+                for character in str(item.get("label") or "").casefold()
+                if character.isalnum()
+            ) == "workingcapacity"
+        ),
+        None,
+    ) if isinstance(material_properties, list) else None
+    if (
+        (adsorption is None or regeneration is None)
+        and direct_working_capacity is not None
+    ):
+        direct_value = _decimal(direct_working_capacity.get("value"))
+        direct_unit = str(direct_working_capacity.get("unit") or "").strip()
+        provenance = str(
+            direct_working_capacity.get("provenance")
+            or direct_working_capacity.get("source_reference")
+            or ""
+        ).strip()
+        if direct_value is None or direct_value <= 0:
+            return _blocked_response(
+                "adsorbent_working_capacity",
+                snapshot,
+                ["material.properties.working_capacity.positive_value"],
+            )
+        if not direct_unit:
+            return _blocked_response(
+                "adsorbent_working_capacity",
+                snapshot,
+                ["material.properties.working_capacity.unit"],
+            )
+        if not provenance:
+            return _blocked_response(
+                "adsorbent_working_capacity",
+                snapshot,
+                ["material.properties.working_capacity.provenance"],
+            )
+        capacity, error = capacity_to_mol_per_kg(direct_value, direct_unit)
+        if error or capacity is None or capacity <= 0:
+            return _blocked_response(
+                "adsorbent_working_capacity",
+                snapshot,
+                [f"material.properties.working_capacity.unit:{error or 'positive_value'}"],
+                ["Only supported capacity units are converted; the stated value is not reinterpreted."],
+            )
+        classification = direct_working_capacity.get("classification")
+        return {
+            "calculation_type": "adsorbent_working_capacity",
+            "status": "ready",
+            "missing_inputs": [],
+            "warnings": [
+                "The directly supplied value is treated as cyclic working capacity; it is not derived from equilibrium capacity.",
+                "The source record is not independently validated by this calculation.",
+            ],
+            "results": {
+                "adsorption_capacity": None,
+                "regeneration_capacity": None,
+                "working_capacity": _decimal_text(capacity),
+                "unit": "mol/kg",
+                "original_working_capacity": _decimal_text(direct_value),
+                "original_working_unit": direct_unit,
+                "capacity_source_type": "directly_supplied_working_capacity",
+                "data_classification": classification,
+                "evidence_statuses": [classification or "unclassified"],
+            },
+            "method": method_for("adsorbent_working_capacity"),
+            "assumptions": assumptions_for("adsorbent_working_capacity"),
+            "sources": sources_for("adsorbent_working_capacity") + [{
+                "reference": provenance,
+                "input": "working_capacity",
+                "unit": direct_unit,
+                "classification": classification,
+                "unit_source": direct_working_capacity.get("unit_source"),
+                "limitations": "Used only as the directly stated working capacity; no equilibrium-to-cyclic inference.",
+            }],
+        }
     missing: list[str] = []
     if adsorption is None:
         missing.append("engineering_design_basis.adsorbent.adsorption_capacity.value")
@@ -1658,11 +2491,26 @@ def calculate_economics(snapshot: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def calculate_engineering(calculation_type: str, snapshot: dict[str, Any]) -> dict[str, Any]:
-    if calculation_type == "process_basis":
+def calculate_engineering(
+    calculation_type: str,
+    snapshot: dict[str, Any],
+    *,
+    reference_property_resolver: Any | None = None,
+) -> dict[str, Any]:
+    if calculation_type == "phase1_integrity_chain":
+        from backend.app.services.engineering_phase1 import calculate_phase1_integrity_chain
+        response = calculate_phase1_integrity_chain(
+            snapshot,
+            reference_property_resolver=reference_property_resolver,
+        )
+    elif calculation_type == "industrial_case":
+        response = calculate_benchmark_cement_case(snapshot)
+    elif calculation_type == "process_basis":
         response = calculate_process_basis(snapshot)
     elif calculation_type == "mass_balance":
         response = calculate_mass_balance(snapshot)
+    elif calculation_type == "molar_balance":
+        response = calculate_molar_balance(snapshot)
     elif calculation_type == "co2_capture":
         response = calculate_co2_capture(snapshot)
     elif calculation_type == "adsorbent_working_capacity":
@@ -1679,6 +2527,16 @@ def calculate_engineering(calculation_type: str, snapshot: dict[str, Any]) -> di
         response = calculate_energy_balance(snapshot)
     elif calculation_type == "equipment_sizing":
         response = calculate_equipment_sizing(snapshot)
+    elif calculation_type == "phase3_preliminary_equipment_sizing":
+        from backend.app.services.engineering_phase3 import (
+            calculate_phase3_preliminary_equipment_sizing,
+        )
+        response = calculate_phase3_preliminary_equipment_sizing(snapshot)
+    elif calculation_type == "phase4_engineering_tea":
+        from backend.app.services.engineering_phase4 import (
+            calculate_phase4_engineering_tea,
+        )
+        response = calculate_phase4_engineering_tea(snapshot)
     elif calculation_type == "process_run":
         response = calculate_process_run(snapshot)
     elif calculation_type == "process_chain":
@@ -1693,9 +2551,17 @@ def calculate_engineering(calculation_type: str, snapshot: dict[str, Any]) -> di
         response = calculate_economics(snapshot)
     else:
         raise ValueError("Unsupported calculation type.")
-    response["input_hash"] = input_hash(snapshot)
+    hash_snapshot = snapshot
+    if calculation_type == "industrial_case":
+        hash_snapshot = {
+            **snapshot,
+            "industrial_case_source_sha256": response["results"]["source_metadata"]["source_sha256"],
+        }
+    response["input_hash"] = input_hash(hash_snapshot)
     if calculation_type in {"adsorbent_working_capacity", "adsorbent_inventory"}:
         response["calculation_version"] = "mp7-adsorbent-1.0"
+    elif calculation_type == "industrial_case":
+        response["calculation_version"] = INDUSTRIAL_CALCULATION_VERSION
     elif calculation_type == "process_chain":
         response["calculation_version"] = "phase6-process-chain-1.0"
     elif calculation_type in {"carbon_accounting", "emissions", "capture_optimization", "economics"}:

@@ -11,7 +11,9 @@ from backend.app.schemas.auth import StrictModel
 
 ProcessClassification = Literal[
     "experimental_data",
+    "published_experimental_data",
     "literature_data",
+    "unverified_benchmark",
     "user_input",
     "engineering_estimate",
     "engineering_assumption",
@@ -504,6 +506,7 @@ class ProcessScenarioNameUpdate(StrictModel):
     name: str = Field(min_length=1, max_length=160)
     notes: str | None = Field(default=None, max_length=4000)
     operating_overrides: dict[str, MeasuredValueInput] | None = None
+    analysis_inputs: dict[str, Any] | None = None
 
     @field_validator("name")
     @classmethod
@@ -514,6 +517,15 @@ class ProcessScenarioNameUpdate(StrictModel):
     @classmethod
     def normalize_notes(cls, value: str | None) -> str | None:
         return value.strip() or None if value is not None else None
+
+    @field_validator("analysis_inputs")
+    @classmethod
+    def validate_analysis_inputs(cls, value: dict[str, Any] | None) -> dict[str, Any] | None:
+        return _validate_json_size(value, limit=50_000) if value is not None else None
+
+
+class ScenarioGenerationRequest(StrictModel):
+    scenario_id: UUID | None = None
 
 
 class ProcessScenarioRead(StrictModel):

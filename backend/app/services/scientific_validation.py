@@ -239,7 +239,16 @@ def cohort_reconciliation() -> dict[str, Any]:
     raw = pd.read_excel(ROOT / "data" / "raw" / "dataset.xlsx")
     cleaned = pd.read_csv(ROOT / "data" / "processed" / "cleaned_dataset.csv")
     modeling = pd.read_csv(ROOT / "data" / "processed" / "modeling_dataset.csv")
-    source_registry = pd.read_csv(ROOT / "results" / "primary_source_verification.csv")
+    try:
+        source_registry = pd.read_csv(ROOT / "results" / "primary_source_verification.csv")
+    except pd.errors.ParserError:
+        registry_path = ROOT / "results" / "primary_source_verification.csv"
+        registry_dois = [
+            line.split(",", 1)[0].strip().strip('"')
+            for line in registry_path.read_text(encoding="utf-8").splitlines()
+            if line.strip() and line.split(",", 1)[0].strip().strip('"').startswith("10.")
+        ]
+        source_registry = pd.DataFrame({"doi": registry_dois})
 
     raw_dois = {_normalize_doi(value) for value in raw["DOI"].dropna()}
     cleaned_dois = {_normalize_doi(value) for value in cleaned["doi"].dropna()}

@@ -13,6 +13,7 @@ DataClassification = Literal[
     "literature_value",
     "user_input",
     "engineering_estimate",
+    "engineering_assumption",
     "assumption",
     "unknown",
 ]
@@ -49,6 +50,7 @@ class ColumnMapping(StrictModel):
 
 class ProcessDatasetRequest(StrictModel):
     mappings: list[ColumnMapping] = Field(default_factory=list, max_length=4096)
+    sheet_name: str | None = Field(default=None, max_length=31)
 
     @model_validator(mode="after")
     def validate_unique_source_columns(self):
@@ -144,6 +146,10 @@ class MaterialCreate(StrictModel):
     description: str | None = Field(default=None, max_length=2000)
     properties: list[MaterialPropertyInput] = Field(default_factory=list, max_length=64)
     source_reference: str | None = Field(default=None, max_length=1000)
+    material_family: Literal[
+        "chemical_absorption", "adsorbent", "membrane", "calcium_looping", "physical_absorption", "unclassified"
+    ] = "unclassified"
+    supported_technologies: list[str] = Field(default_factory=list, max_length=8)
 
     @field_validator("name")
     @classmethod
@@ -166,6 +172,10 @@ class MaterialUpdate(StrictModel):
     description: str | None = Field(default=None, max_length=2000)
     properties: list[MaterialPropertyInput] | None = Field(default=None, max_length=64)
     source_reference: str | None = Field(default=None, max_length=1000)
+    material_family: Literal[
+        "chemical_absorption", "adsorbent", "membrane", "calcium_looping", "physical_absorption", "unclassified"
+    ] | None = None
+    supported_technologies: list[str] | None = Field(default=None, max_length=8)
 
     @field_validator("name")
     @classmethod
@@ -219,6 +229,8 @@ class MaterialRead(StrictModel):
     name: str
     description: str | None
     properties: list[MaterialPropertyInput]
+    material_family: str = "unclassified"
+    supported_technologies: list[str] = Field(default_factory=list)
     source_reference: str | None
     source_dataset_id: UUID | None
     processed_dataset_id: UUID | None
@@ -231,6 +243,222 @@ class MaterialRead(StrictModel):
     created_at: datetime
     updated_at: datetime
     warnings: list[str] = Field(default_factory=list)
+
+
+class MaterialEvidenceSourceCreate(StrictModel):
+    source_title: str = Field(min_length=1, max_length=500)
+    authors: str | None = Field(default=None, max_length=4000)
+    organization: str | None = Field(default=None, max_length=500)
+    publication_year: int | None = Field(default=None, ge=1600, le=2200)
+    version: str | None = Field(default=None, max_length=160)
+    doi: str | None = Field(default=None, max_length=500)
+    url: str | None = Field(default=None, max_length=2000)
+    stable_identifier: str | None = Field(default=None, max_length=500)
+    publisher: str | None = Field(default=None, max_length=500)
+    source_type: Literal[
+        "peer_reviewed_paper",
+        "technical_report",
+        "institutional_dataset",
+        "workbook",
+        "manufacturer_data",
+        "other",
+    ]
+    document_access_status: Literal[
+        "not_checked",
+        "accessible_document",
+        "metadata_only",
+        "abstract_only",
+        "paywalled",
+        "inaccessible",
+        "available_local_file",
+    ] = "not_checked"
+    license_metadata: str | None = Field(default=None, max_length=500)
+    retrieval_date: datetime | None = None
+    source_file_sha256: str | None = Field(default=None, min_length=64, max_length=64)
+    metadata_values: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("source_title")
+    @classmethod
+    def normalize_source_title(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("A source title is required.")
+        return normalized
+
+    @field_validator("doi", "url", "stable_identifier", "source_file_sha256")
+    @classmethod
+    def normalize_source_identifiers(cls, value: str | None) -> str | None:
+        return value.strip() or None if value is not None else None
+
+    @model_validator(mode="after")
+    def require_source_identity(self):
+        if not any((self.doi, self.url, self.stable_identifier, self.source_file_sha256)):
+            raise ValueError("Register a source with a DOI, URL, stable identifier, or file hash.")
+        if self.source_file_sha256 is not None and re.fullmatch(r"[0-9a-fA-F]{64}", self.source_file_sha256) is None:
+            raise ValueError("Source file SHA-256 must contain exactly 64 hexadecimal characters.")
+        return self
+
+
+class MaterialEvidenceSourceRead(StrictModel):
+    id: UUID
+    source_title: str
+    authors: str | None
+    organization: str | None
+    publication_year: int | None
+    version: str | None
+    doi: str | None
+    url: str | None
+    stable_identifier: str | None
+    publisher: str | None
+    source_type: str
+    document_access_status: str
+    license_metadata: str | None
+    retrieval_date: datetime | None
+    source_file_sha256: str | None
+    created_at: datetime
+
+
+class MaterialPropertyEvidenceCreate(StrictModel):
+    source_record_id: UUID | None = None
+    property_key: str | None = Field(default=None, max_length=120)
+    property_name: str = Field(min_length=1, max_length=120)
+    raw_value: str = Field(min_length=1, max_length=2000)
+    raw_unit: str | None = Field(default=None, max_length=80)
+    normalized_value: FiniteFloat | None = None
+    normalized_unit: str | None = Field(default=None, max_length=80)
+    normalization_method: str | None = Field(default=None, max_length=160)
+    measurement_method: str | None = Field(default=None, max_length=500)
+    measurement_temperature_value: FiniteFloat | None = None
+    measurement_temperature_unit: str | None = Field(default=None, max_length=32)
+    measurement_pressure_value: FiniteFloat | None = None
+    measurement_pressure_unit: str | None = Field(default=None, max_length=32)
+    pressure_basis: str | None = Field(default=None, max_length=48)
+    gas_composition: dict[str, Any] | None = None
+    gas_mixture_type: Literal["pure_gas", "mixed_gas"] | None = None
+    humidity_value: FiniteFloat | None = None
+    humidity_unit: str | None = Field(default=None, max_length=32)
+    concentration_basis: str | None = Field(default=None, max_length=80)
+    operating_mode: str | None = Field(default=None, max_length=48)
+    cycle_number: int | None = Field(default=None, ge=0)
+    test_duration_value: FiniteFloat | None = None
+    test_duration_unit: str | None = Field(default=None, max_length=32)
+    uncertainty: dict[str, Any] | None = None
+    conditions: dict[str, Any] = Field(default_factory=dict)
+    applicable_technology: str | None = Field(default=None, max_length=48)
+    validity_range: dict[str, Any] = Field(default_factory=dict)
+    evidence_category: str = Field(default="unverified_or_incomplete", max_length=48)
+    review_status: Literal["unreviewed"] = "unreviewed"
+    lifecycle_status: Literal["DISCOVERED", "EXTRACTED", "NEEDS_REVIEW"] = "NEEDS_REVIEW"
+    supporting_excerpt: str | None = Field(default=None, max_length=5000)
+    source_title: str | None = Field(default=None, max_length=500)
+    source_publisher: str | None = Field(default=None, max_length=255)
+    source_authors: str | None = Field(default=None, max_length=500)
+    source_doi: str | None = Field(default=None, max_length=500)
+    source_url: str | None = Field(default=None, max_length=2000)
+    source_location: str | None = Field(default=None, max_length=255)
+    source_year: int | None = Field(default=None, ge=1600, le=2200)
+    source_version: str | None = Field(default=None, max_length=160)
+    source_type: Literal[
+        "peer_reviewed_paper",
+        "technical_report",
+        "institutional_dataset",
+        "workbook",
+        "manufacturer_data",
+        "other",
+    ] | None = None
+    document_access_status: Literal[
+        "not_checked",
+        "accessible_document",
+        "metadata_only",
+        "abstract_only",
+        "paywalled",
+        "inaccessible",
+        "available_local_file",
+    ] | None = None
+    source_license: str | None = Field(default=None, max_length=500)
+    source_file_sha256: str | None = Field(default=None, min_length=64, max_length=64)
+    derived_value: FiniteFloat | None = None
+    derived_unit: str | None = Field(default=None, max_length=80)
+    derivation_equation: str | None = Field(default=None, max_length=2000)
+    derivation_input_evidence_ids: list[UUID] | None = Field(default=None, max_length=32)
+    derivation_assumptions: list[str] | None = Field(default=None, max_length=32)
+    derivation_applicability: dict[str, Any] | None = None
+    derivation_version: str | None = Field(default=None, max_length=80)
+    data_classification: str = Field(default="unknown", max_length=40)
+    warnings: list[str] = Field(default_factory=list, max_length=32)
+
+    @model_validator(mode="after")
+    def validate_derived_value_provenance(self):
+        if self.derived_value is not None:
+            if not self.derived_unit or not self.derivation_equation or not self.derivation_input_evidence_ids:
+                raise ValueError("Derived values require a unit, equation, and input evidence references.")
+        elif any(
+            value is not None
+            for value in (
+                self.derived_unit,
+                self.derivation_equation,
+                self.derivation_input_evidence_ids,
+                self.derivation_assumptions,
+                self.derivation_applicability,
+                self.derivation_version,
+            )
+        ):
+            raise ValueError("Derivation metadata requires a derived value.")
+        return self
+
+
+class MaterialPropertyEvidenceReview(StrictModel):
+    action: Literal["ACCEPTED", "REJECTED", "SUPERSEDED"]
+    evidence_category: Literal[
+        "experimental_measurement",
+        "validated_model_parameter",
+        "official_technical_model_results",
+        "demonstration_scale_observation",
+        "manufacturer_reported_data",
+        "literature_estimate",
+        "unverified_or_incomplete",
+    ]
+    rationale: str = Field(min_length=1, max_length=2000)
+    superseding_evidence_id: UUID | None = None
+    checklist: dict[
+        Literal[
+            "source_identifiable",
+            "material_identity_unambiguous",
+            "property_defined",
+            "units_and_basis_known",
+            "conditions_available",
+            "measurement_method_known",
+            "family_mode_applicable",
+            "validity_range_checked",
+            "uncertainty_limitations_recorded",
+            "contradictory_evidence_checked",
+        ],
+        Literal["pass", "fail", "not_applicable"],
+    ] = Field(default_factory=dict)
+
+    @field_validator("rationale")
+    @classmethod
+    def require_rationale(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("A reviewer rationale is required.")
+        return normalized
+
+
+class MaterialEvidenceComparabilityRequest(StrictModel):
+    property_key: str = Field(min_length=1, max_length=120)
+    evidence_ids: list[UUID] = Field(min_length=2, max_length=20)
+
+    @model_validator(mode="after")
+    def require_distinct_evidence(self):
+        if len(set(self.evidence_ids)) != len(self.evidence_ids):
+            raise ValueError("Evidence IDs must be distinct.")
+        return self
+
+
+class MaterialSelectionChoice(StrictModel):
+    candidate_id: str = Field(min_length=1, max_length=160)
+    acknowledge_unknown_constraints: bool = False
 
 
 class MaterialRecordVersionRead(StrictModel):

@@ -1,0 +1,34 @@
+{
+  "dataset_version": "isolated-fixture-1",
+  "data_classification": "ASSUMED_SYNTHETIC",
+  "plant": [
+    {
+      "parameter": "annual_operating_hours",
+      "value": 8000,
+      "unit": "h/year",
+      "data_classification": "ASSUMED_SYNTHETIC",
+      "assumption_rationale": "Representative operating schedule for preliminary screening",
+      "confidence": "MEDIUM"
+    }
+  ],
+  "flue_gas": [
+    {
+      "parameter": "co2_mole_fraction",
+      "value": 0.185,
+      "unit": "mol/mol",
+      "data_classification": "ASSUMED_SYNTHETIC",
+      "assumption_rationale": "Cement benchmark composition supplemented for isolated importer testing",
+      "confidence": "MEDIUM"
+    }
+  ],
+  "economics": [
+    {
+      "parameter": "installed_capex",
+      "value": 150000000,
+      "unit": "USD",
+      "data_classification": "ASSUMED_SYNTHETIC",
+      "assumption_rationale": "Conceptual preliminary capture-island estimate",
+      "confidence": "LOW"
+    }
+  ]
+}

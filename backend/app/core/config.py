@@ -22,6 +22,7 @@ class Settings(BaseSettings):
     access_token_minutes: int = Field(default=15, ge=1, le=60)
     cookie_secure: bool = True
     cors_origins: list[str] = Field(default_factory=lambda: ["http://localhost:5173"])
+    resend_api_key: SecretStr | None = None
 
     @field_validator("cors_origins")
     @classmethod

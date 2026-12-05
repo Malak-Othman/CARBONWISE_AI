@@ -34,6 +34,16 @@ export interface DatasetColumnPreview {
   missing_count: number;
 }
 
+export interface DatasetWorksheetPreview {
+  sheet_name: string;
+  row_count: number;
+  column_count: number;
+  duplicate_row_count: number;
+  columns: DatasetColumnPreview[];
+  preview_rows: (string | number | boolean | null)[][];
+  warnings: string[];
+}
+
 export interface DatasetPreview {
   dataset_id: string;
   row_count: number;
@@ -43,6 +53,273 @@ export interface DatasetPreview {
   preview_rows: (string | number | boolean | null)[][];
   warnings: string[];
   sheet_name: string | null;
+  worksheets?: DatasetWorksheetPreview[];
+  engineering_interpretation?: EngineeringDataInterpretation | null;
+}
+
+export interface EngineeringDataParameter {
+  parameter: string | null;
+  label: string;
+  raw_value: string | number | boolean | null;
+  parsed_value: number | null;
+  unit: string | null;
+  normalized_value: number | null;
+  normalized_unit: string | null;
+  basis: string | null;
+  source_reference: string | null;
+  classification: string;
+  verification_status: string;
+  status: "mapped" | "unmapped" | "ambiguous" | "missing" | "excluded";
+  issue: string | null;
+  alternatives: { value: number; basis: string }[];
+  assumptions: string[];
+  confidence: number;
+  extraction_method: string;
+  item_code: string | number | boolean | null;
+  entity: Record<string, unknown>;
+  source: {
+    file: string;
+    worksheet: string;
+    row: number;
+    column: string;
+    cell: string;
+    label_cell: string;
+    unit_cell: string | null;
+    context_cell?: string | null;
+    reference_cell?: string | null;
+  };
+}
+
+export interface EngineeringStreamCandidate {
+  name: string;
+  worksheet: string;
+  industry: string | null;
+  industry_code: IndustryCode | null;
+  composition_basis: string;
+  components: {
+    component_code: string;
+    value: number | null;
+    unit: string | null;
+    normalized_value: number | null;
+    normalized_unit: string | null;
+    source: EngineeringDataParameter["source"];
+    classification: string;
+  }[];
+  flow: {
+    value: number | null;
+    unit: string | null;
+    normalized_value: number | null;
+    normalized_unit: string | null;
+    source: EngineeringDataParameter["source"];
+    classification: string;
+  }[];
+  conditions: {
+    parameter: string;
+    value: number | null;
+    unit: string | null;
+    normalized_value: number | null;
+    normalized_unit: string | null;
+    source: EngineeringDataParameter["source"];
+    classification: string;
+  }[];
+  composition_sum: number | null;
+  absolute_closure_residual: number | null;
+  composition_complete: boolean;
+  classification: string;
+  status: "ready_for_project_record" | "review_required" | "existing_project_record";
+  project_record_created: boolean;
+  project_record_id?: string;
+  reasons: string[];
+}
+
+export interface EngineeringDataWorksheet {
+  sheet_name: string;
+  role: string;
+  header_rows: number[];
+  header?: string[];
+  table_count: number;
+  parameter_count: number;
+  excluded: boolean;
+  merged_ranges: string[];
+  warnings: string[];
+}
+
+export interface EngineeringDataInterpretation {
+  status: "completed" | "completed_with_warnings" | "failed";
+  file_name: string;
+  content_sha256: string;
+  worksheet_names: string[];
+  worksheets: EngineeringDataWorksheet[];
+  parameters: EngineeringDataParameter[];
+  stream_candidates: EngineeringStreamCandidate[];
+  contradictions: {
+    worksheet: string;
+    entity: string | null;
+    parameter: string;
+    source_cells: string[];
+    values: number[];
+    issue: string;
+  }[];
+  unmapped_count: number;
+  attention_count: number;
+  excluded_research_row_count: number;
+  missing_required_inputs: string[];
+  warnings: string[];
+}
+
+export interface ProjectEngineeringBasisObservation {
+  observation_id: string;
+  dataset_id: string;
+  dataset_filename: string;
+  dataset_sha256: string;
+  uploaded_at: string;
+  parameter: string | null;
+  label: string;
+  concept: string;
+  scope_key: string;
+  scope: string;
+  raw_value: string | number | boolean | null;
+  parsed_value: number | null;
+  unit: string | null;
+  normalized_value: number | null;
+  normalized_unit: string | null;
+  classification: string;
+  verification_status: string;
+  extraction_status: string;
+  state: string;
+  issue: string | null;
+  alternatives: unknown[];
+  assumptions: string[];
+  confidence: number | null;
+  extraction_method: string | null;
+  source: Record<string, unknown>;
+  source_reference: string | null;
+  basis: string | null;
+  item_code: unknown;
+  entity: Record<string, unknown>;
+}
+
+export interface ProjectEngineeringBasisGroup {
+  parameter: string;
+  concept: string;
+  scope_key: string;
+  scope: string;
+  status: string;
+  resolved_value: {
+    raw_value: string | number | boolean | null;
+    unit: string | null;
+    parsed_value: number | null;
+    normalized_value: number | null;
+    normalized_unit: string | null;
+    classification: string;
+    verification_status: string;
+    assumptions: string[];
+    basis: string | null;
+    source_references: {
+      observation_id: string;
+      dataset_id: string;
+      source: Record<string, unknown>;
+      source_reference: string | null;
+      confidence: number | null;
+    }[];
+  } | null;
+  observation_ids: string[];
+  reference_observation_ids: string[];
+  assumption_observation_ids: string[];
+  ambiguity_reason: string | null;
+}
+
+export interface ProjectEngineeringBasis {
+  project_id: string;
+  revision: string;
+  datasets: {
+    dataset_id: string;
+    filename: string;
+    sha256: string;
+    uploaded_at: string;
+    status: string;
+    field_count: number;
+    worksheet_names?: string[];
+  }[];
+  observations: ProjectEngineeringBasisObservation[];
+  groups: ProjectEngineeringBasisGroup[];
+  scope_ambiguities: {
+    parameter: string;
+    scopes: string[];
+    reason: string;
+    observation_ids: string[];
+  }[];
+  missing_reported: { dataset_id: string; filename: string; reason: string }[];
+  module_gaps: Record<string, string[]>;
+  calculated: {
+    run_id: string;
+    scenario_id: string;
+    calculation_type: string;
+    status: string;
+    results: Record<string, unknown>;
+    missing_inputs: string[];
+    input_hash: string;
+    created_at: string;
+  }[];
+  state_counts: Record<string, number>;
+  warnings: string[];
+}
+
+export interface EngineeringWorkbookImportField {
+  row_number: number;
+  input_label: string;
+  value: unknown;
+  mapped_value?: unknown;
+  unit: unknown | null;
+  data_status: string | null;
+  item_code?: string | null;
+  source_column?: string | null;
+  source_column_index?: number | null;
+  source_basis?: unknown | null;
+  source_reference?: unknown | null;
+  data_classification?: string;
+  verification_status?: string;
+  module: string;
+  target_field: string | null;
+  status: "mapped" | "unmapped" | "missing" | "invalid";
+  issue: string | null;
+  calculation_compatibility: string;
+  conversion_note: string | null;
+}
+
+export interface EngineeringWorkbookImportWorksheet {
+  sheet_name: string;
+  module: string;
+  module_key: string;
+  row_count: number;
+  field_count: number;
+  fields: EngineeringWorkbookImportField[];
+}
+
+export interface EngineeringWorkbookImportPreview {
+  dataset_id: string;
+  workbook_name: string;
+  content_sha256: string;
+  worksheet_count: number;
+  worksheets_read: number;
+  recognized_field_count: number;
+  unmapped_field_count: number;
+  missing_value_count: number;
+  invalid_value_count: number;
+  worksheets: EngineeringWorkbookImportWorksheet[];
+  warnings: string[];
+  calculation_notes: string[];
+}
+
+export interface EngineeringWorkbookImportResult {
+  dataset_id: string;
+  source_id: string;
+  gas_stream_id: string;
+  configuration_id: string;
+  material_id: string;
+  scenarios: { id: string; name: string }[];
+  already_imported: boolean;
+  calculation_notes: string[];
 }
 
 export type DataClassification =
@@ -50,6 +327,7 @@ export type DataClassification =
   | "literature_value"
   | "user_input"
   | "engineering_estimate"
+  | "engineering_assumption"
   | "assumption"
   | "unknown";
 
@@ -293,8 +571,13 @@ export interface ProcessScenario {
 }
 
 export type EngineeringCalculationType =
+  | "phase1_integrity_chain"
+  | "phase3_preliminary_equipment_sizing"
+  | "phase4_engineering_tea"
+  | "industrial_case"
   | "process_basis"
   | "mass_balance"
+  | "molar_balance"
   | "co2_capture"
   | "adsorbent_working_capacity"
   | "adsorbent_inventory"
@@ -355,6 +638,146 @@ export interface ScientificParameter {
   reviewed_at: string | null;
   recorded_at: string;
   created_at: string;
+}
+
+export interface EngineeringReferenceWorkbook {
+  source_filename: string;
+  workbook_sha256: string;
+  reference_domain: string;
+  worksheet_names: string[];
+  worksheet_count: number;
+  record_count: number;
+}
+
+export interface EngineeringReferenceRecord {
+  id: string;
+  source_filename: string;
+  workbook_sha256: string;
+  reference_domain: string;
+  worksheet_name: string;
+  source_row_number: number;
+  column_names: Array<string | null>;
+  raw_values: unknown[];
+  is_current: boolean;
+  review_status: string;
+  created_at: string;
+}
+
+export interface EngineeringReferenceRecordPage {
+  items: EngineeringReferenceRecord[];
+  total: number;
+  offset: number;
+  limit: number;
+}
+
+export interface TechnologyScreeningCandidate {
+  reference_record_id: string;
+  name: string;
+  capture_type: string | null;
+  feed_scope: string | null;
+  comparison_scope:
+    | "primary_post_combustion"
+    | "major_plant_modification"
+    | "outside_primary_retrofit_scope"
+    | "unclassified";
+  eligibility: "eligible" | "conditionally_eligible" | "unsuitable";
+  feasibility_status:
+    | "suitable"
+    | "conditionally_suitable"
+    | "unsuitable"
+    | "insufficient_data"
+    | "requires_major_plant_modification";
+  capture_application: string;
+  constraints: {
+    criterion: string;
+    status: string;
+    mandatory: boolean;
+    observed: unknown;
+    reference: unknown;
+    method?: string;
+  }[];
+  ranking: {
+    status: "not_ranked";
+    reason: string;
+    method: null;
+    criteria: unknown[];
+  };
+  material_selection: {
+    status: "not_ranked";
+    reason: string;
+    method: null;
+    recommended_material: null;
+  };
+  technology_process_model: {
+    status: "ready" | "preliminary" | "blocked" | "unsupported" | "out_of_domain" | "invalid_inputs" | "balance_failed";
+    model_id: string | null;
+    reason: string;
+  };
+  reason: string[];
+  missing_information: string[];
+  review_status: string;
+  material_reference_candidates: {
+    reference_record_id: string;
+    name: string;
+    review_status: string;
+    reference: {
+      source_filename: string;
+      worksheet_name: string;
+      source_row_number: number;
+      workbook_sha256: string;
+      values: Record<string, unknown>;
+    };
+  }[];
+  reference: {
+    source_filename: string;
+    worksheet_name: string;
+    source_row_number: number;
+    workbook_sha256: string;
+    values: Record<string, unknown>;
+  };
+}
+
+export interface ProjectTechnologyScreening {
+  screening_run_id: string;
+  basis_revision: string;
+  input_hash: string;
+  stale: boolean;
+  stale_reason: string | null;
+  created_at: string;
+  project_id: string;
+  scenario_id: string | null;
+  source: Record<string, unknown> | null;
+  gas_stream: Record<string, unknown>;
+  candidates: TechnologyScreeningCandidate[];
+  major_retrofit_alternatives: TechnologyScreeningCandidate[];
+  out_of_scope_alternatives: TechnologyScreeningCandidate[];
+  ranking: {
+    status: "not_ranked";
+    reason: string;
+    method: null;
+    criteria: unknown[];
+  };
+  limitations: string[];
+  missing_information: string[];
+}
+
+export interface GeneratedScenarioEvaluation {
+  calculation_type: string;
+  status: "ready" | "blocked";
+  missing_inputs: string[];
+}
+
+export interface GeneratedScenarioBatch {
+  project_id: string;
+  base_scenario_id: string | null;
+  created_count: number;
+  existing_count: number;
+  created: {
+    scenario: ProcessScenario;
+    evaluations: GeneratedScenarioEvaluation[];
+  }[];
+  excluded: TechnologyScreeningCandidate[];
+  limitations: string[];
 }
 
 export interface DesignBasisField {
@@ -456,13 +879,116 @@ export interface CalculationRun {
   calculation_version: string;
   input_hash: string;
   input_snapshot: Record<string, unknown>;
-  method: Record<string, unknown>;
+  method: Record<string, unknown> & {
+    equations?: EngineeringEquationRecord[];
+  };
   assumptions: Array<Record<string, unknown>>;
   sources: Array<Record<string, unknown>>;
   warnings: string[];
   missing_inputs: string[];
   results: Record<string, unknown>;
   created_at: string;
+}
+
+export interface EngineeringEquationRecord {
+  equation_id: string;
+  domain: string;
+  subdomain: string;
+  name: string;
+  formula: string;
+  formula_notation: string;
+  variables: Array<{ symbol: string; definition: string; unit: string }>;
+  required_inputs: Array<{ name: string; unit: string }>;
+  calculated_outputs: Array<{ name: string; unit: string }>;
+  engineering_purpose: string;
+  applicable_technology: string[];
+  workflow_stages: string[];
+  assumptions: string[];
+  validity_range: Record<string, string>;
+  limitations: string[];
+  implementation_path: string;
+  implementation_function: string;
+  validation_status: string[];
+  evidence: Array<Record<string, unknown>>;
+  version: string;
+  sources: Array<{
+    source_id: string;
+    title: string;
+    authors: string;
+    publication_year: number;
+    publisher: string;
+    doi: string | null;
+    url: string;
+    license: string | null;
+    retrieval_status: string;
+    retrieved_and_inspected: boolean;
+    source_location: string;
+    source_verification_status: string;
+    independent_validation_status: string;
+    benchmark_reference: Record<string, unknown>;
+  }>;
+}
+
+export function listEngineeringEquations(): Promise<EngineeringEquationRecord[]> {
+  return request("/api/engineering-equations");
+}
+
+export interface IndependentScenarioMetric {
+  label: string;
+  unit: string;
+  direction: "min" | "max" | "context";
+  value: string | null;
+  status: "CALCULATED" | "MISSING_INPUT";
+  missing_inputs?: string[];
+}
+
+export interface IndependentScenarioComparisonResult {
+  project: { id: string; name: string };
+  comparison_type: "independent_engineering_scenarios";
+  common_basis: {
+    valid: boolean;
+    invalid: string[];
+    warnings: string[];
+  };
+  scenarios: Array<{
+    scenario_id: string;
+    name: string;
+    basis: Record<string, unknown>;
+    status: "ready" | "blocked";
+    phase2: {
+      status: "ready" | "blocked";
+      missing_inputs: string[];
+      assumptions: Record<string, unknown>[];
+      sources: Record<string, unknown>[];
+    };
+    phase3: {
+      status: "ready" | "blocked";
+      missing_inputs: string[];
+      assumptions: Record<string, unknown>[];
+      sources: Record<string, unknown>[];
+    };
+    phase4: {
+      status: "ready" | "blocked";
+      missing_inputs: string[];
+      warnings: string[];
+      assumptions: Record<string, unknown>[];
+      sources: Record<string, unknown>[];
+    };
+    metrics: Record<string, IndependentScenarioMetric>;
+    input_snapshot: Record<string, unknown>;
+  }>;
+  best_by_metric: Record<string, {
+    scenario_id: string;
+    name: string;
+    value: string;
+    unit: string;
+    direction: "min" | "max";
+  }>;
+  limitations: string[];
+  persistence?: {
+    status: "persisted";
+    calculation_types: string[];
+  };
 }
 
 export interface ScenarioComparisonResult {
@@ -489,6 +1015,12 @@ export interface ScenarioComparisonResult {
   }>;
   incompatible: string[];
   ranking: unknown[];
+  recommendation: {
+    status: "unavailable";
+    summary: string;
+    criteria: string[];
+    required_data: string[];
+  };
   limitations: string[];
 }
 
@@ -530,6 +1062,8 @@ export interface Material {
   name: string;
   description: string | null;
   properties: MaterialProperty[];
+  material_family: "chemical_absorption" | "adsorbent" | "membrane" | "calcium_looping" | "physical_absorption" | "unclassified";
+  supported_technologies: string[];
   source_reference: string | null;
   source_dataset_id: string | null;
   processed_dataset_id: string | null;
@@ -543,6 +1077,178 @@ export interface Material {
   updated_at: string;
   warnings: string[];
 }
+
+export interface MaterialSelectionCandidate {
+  candidate_id: string;
+  material_id: string | null;
+  name: string;
+  material_family: string;
+  source_type: string;
+  source_reference: string | null;
+  source_title: string | null;
+  source_url: string | null;
+  review_status: string;
+  evidence_category: string;
+  properties: { label: string; value: unknown; unit: string | null }[];
+  material_qualification?: {
+    status: string;
+    family: string;
+    mode: string | null;
+    required_properties: string[];
+    available_accepted_properties: string[];
+    missing_properties: string[];
+    unvalidated_numeric_properties: string[];
+    conflicts: { property_key: string; status: string; evidence_ids: string[]; reason: string }[];
+    condition_mismatches: { property_key: string; status: string; evidence_ids: string[]; reasons: string[] }[];
+    evidence_counts: Record<string, number>;
+  };
+  warnings: string[];
+  assessment: {
+    eligibility: "ELIGIBLE" | "FAIL" | "UNKNOWN";
+    constraints: { constraint: string; status: "PASS" | "FAIL" | "UNKNOWN" | "NOT_APPLICABLE"; reason: string; critical: boolean }[];
+    required_properties: string[];
+    qualification_properties: string[];
+    available_required_properties: string[];
+    missing_required_properties: string[];
+    model_required_properties: string[];
+    available_model_properties: string[];
+    missing_model_properties: string[];
+    model_compatibility: { model_id: string | null; can_execute: boolean; validation_status: string; reason: string };
+    ranking_status: string;
+    ranking_reason: string;
+    score: number | null;
+    evidence: Record<string, unknown>[];
+  };
+}
+
+export interface MaterialSelectionResult {
+  project_id: string;
+  scenario_id: string;
+  technology: { id: string; name: string; family: string; mode: string };
+  model: EngineeringModelDescriptor | null;
+  project_conditions: { source: string; basis: string; conditions: Record<string, unknown>; missing: string[] };
+  physical_absorption_screen: {
+    status: string;
+    feed_pressure: { value: number; unit: string } | null;
+    co2_partial_pressure: { value: number; unit: string } | null;
+    reason: string;
+    process_model_status: string;
+  } | null;
+  candidates: MaterialSelectionCandidate[];
+  ranking: { status: string; recommended_candidate_id: string | null; reason: string };
+  reference_revision: string;
+}
+
+export interface MaterialSelectionAssessment extends MaterialSelectionResult {
+  assessment_id: string;
+  selected_material_id: string | null;
+  basis_revision: string;
+  input_hash: string;
+  is_stale: boolean;
+  stale_reason: string | null;
+  created_at: string;
+}
+
+export interface MaterialPropertyEvidence {
+  id: string;
+  source_record_id: string | null;
+  source: MaterialEvidenceSource | null;
+  property_key: string | null;
+  property_name: string;
+  raw_value: string;
+  raw_unit: string | null;
+  normalized_value: number | null;
+  normalized_unit: string | null;
+  normalization_method: string | null;
+  conversion_factor: number | null;
+  conversion_offset: number | null;
+  conversion_validation_status: string;
+  derived_value: number | null;
+  derived_unit: string | null;
+  derivation_equation: string | null;
+  derivation_input_evidence_ids: string[] | null;
+  derivation_assumptions: string[] | null;
+  derivation_applicability: Record<string, unknown> | null;
+  derived_at: string | null;
+  derivation_version: string | null;
+  measurement_method: string | null;
+  measurement_temperature: { value: number | null; unit: string | null };
+  measurement_pressure: { value: number | null; unit: string | null; basis: string | null };
+  gas_composition: Record<string, unknown> | null;
+  gas_mixture_type: "pure_gas" | "mixed_gas" | null;
+  humidity: { value: number | null; unit: string | null };
+  concentration_basis: string | null;
+  operating_mode: string | null;
+  cycle_number: number | null;
+  test_duration: { value: number | null; unit: string | null };
+  uncertainty: Record<string, unknown> | null;
+  conditions: Record<string, unknown>;
+  applicable_technology: string | null;
+  validity_range: Record<string, unknown>;
+  evidence_category: string;
+  lifecycle_status: string;
+  review_status: string;
+  review_checklist: Record<string, string>;
+  reviewed_by_user_id: string | null;
+  reviewed_at: string | null;
+  review_note: string | null;
+  source_title: string | null;
+  source_publisher: string | null;
+  source_authors: string | null;
+  source_doi: string | null;
+  source_url: string | null;
+  source_location: string | null;
+  supporting_excerpt: string | null;
+  evidence_version: number;
+  superseded_by_id: string | null;
+  data_classification: string;
+  warnings: string[];
+  created_at: string;
+}
+
+export interface MaterialEvidenceSource {
+  id: string;
+  source_title: string;
+  authors: string | null;
+  organization: string | null;
+  publication_year: number | null;
+  version: string | null;
+  doi: string | null;
+  url: string | null;
+  stable_identifier: string | null;
+  publisher: string | null;
+  source_type: string;
+  document_access_status: string;
+  license_metadata: string | null;
+  retrieval_date: string | null;
+  source_file_sha256: string | null;
+  metadata_values?: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface MaterialEvidenceReviewEvent {
+  id: string;
+  reviewer_id: string;
+  previous_status: string;
+  action: string;
+  rationale: string;
+  checklist: Record<string, string>;
+  created_at: string;
+}
+
+export type MaterialEvidenceReviewChecklist = Record<
+  | "source_identifiable"
+  | "material_identity_unambiguous"
+  | "property_defined"
+  | "units_and_basis_known"
+  | "conditions_available"
+  | "measurement_method_known"
+  | "family_mode_applicable"
+  | "validity_range_checked"
+  | "uncertainty_limitations_recorded"
+  | "contradictory_evidence_checked",
+  "pass" | "fail" | "not_applicable"
+>;
 
 export interface ModelAvailability {
   available: boolean;
@@ -774,6 +1480,31 @@ export async function exportScenarioReport(
   return { blob: await response.blob(), filename };
 }
 
+export function triggerBlobDownload(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export async function emailScenarioReport(
+  projectId: string,
+  scenarioId: string,
+  recipientEmail: string,
+): Promise<{ message: string }> {
+  return request(
+    `/api/reports/projects/${encodeURIComponent(projectId)}/scenarios/${encodeURIComponent(scenarioId)}/email`,
+    {
+      method: "POST",
+      body: JSON.stringify({ recipient_email: recipientEmail }),
+    },
+  );
+}
+
 export async function getCsrfToken(): Promise<string> {
   const response = await fetchApi("/api/auth/csrf");
   const payload: unknown = await readPayload(response);
@@ -855,9 +1586,39 @@ export function listDatasets(projectId: string): Promise<Dataset[]> {
   );
 }
 
+export function getProjectEngineeringBasis(
+  projectId: string,
+): Promise<ProjectEngineeringBasis> {
+  return request<ProjectEngineeringBasis>(
+    `/api/projects/${encodeURIComponent(projectId)}/engineering-basis`,
+  );
+}
+
 export function getDatasetPreview(datasetId: string): Promise<DatasetPreview> {
   return request<DatasetPreview>(
     `/api/datasets/${encodeURIComponent(datasetId)}/preview`,
+  );
+}
+
+export function getEngineeringWorkbookImportPreview(
+  datasetId: string,
+): Promise<EngineeringWorkbookImportPreview> {
+  return request<EngineeringWorkbookImportPreview>(
+    `/api/datasets/${encodeURIComponent(datasetId)}/engineering-import-preview`,
+  );
+}
+
+export function applyEngineeringWorkbookImport(
+  projectId: string,
+  datasetId: string,
+  expectedContentSha256: string,
+): Promise<EngineeringWorkbookImportResult> {
+  return request<EngineeringWorkbookImportResult>(
+    `/api/projects/${encodeURIComponent(projectId)}/datasets/${encodeURIComponent(datasetId)}/engineering-import`,
+    {
+      method: "POST",
+      body: JSON.stringify({ expected_content_sha256: expectedContentSha256 }),
+    },
   );
 }
 
@@ -865,12 +1626,13 @@ export function createProcessingVersion(
   projectId: string,
   datasetId: string,
   mappings: ColumnMapping[],
+  sheetName?: string | null,
 ): Promise<ProcessedDataset> {
   return request<ProcessedDataset>(
     `/api/projects/${encodeURIComponent(projectId)}/datasets/${encodeURIComponent(datasetId)}/processing-versions`,
     {
       method: "POST",
-      body: JSON.stringify({ mappings }),
+      body: JSON.stringify({ mappings, sheet_name: sheetName ?? null }),
     },
   );
 }
@@ -989,6 +1751,8 @@ export function createMaterial(
     description: string | null;
     properties: MaterialProperty[];
     source_reference: string | null;
+    material_family?: Material["material_family"];
+    supported_technologies?: string[];
   },
 ): Promise<Material> {
   return request(`/api/projects/${encodeURIComponent(projectId)}/materials`, {
@@ -1023,6 +1787,8 @@ export function updateMaterial(
     description?: string | null;
     properties?: MaterialProperty[];
     source_reference?: string | null;
+    material_family?: Material["material_family"];
+    supported_technologies?: string[];
   },
 ): Promise<Material> {
   return request(`/api/materials/${encodeURIComponent(materialId)}`, {
@@ -1214,6 +1980,452 @@ export function listProcessScenarios(
   );
 }
 
+export function listMaterialSelectionCandidates(
+  projectId: string,
+  scenarioId: string,
+): Promise<MaterialSelectionResult> {
+  return request(
+    `/api/projects/${encodeURIComponent(projectId)}/scenarios/${encodeURIComponent(scenarioId)}/material-selection/candidates`,
+  );
+}
+
+export function assessMaterialSelection(
+  projectId: string,
+  scenarioId: string,
+): Promise<MaterialSelectionAssessment> {
+  return request(
+    `/api/projects/${encodeURIComponent(projectId)}/scenarios/${encodeURIComponent(scenarioId)}/material-selection/assess`,
+    { method: "POST" },
+  );
+}
+
+export function getMaterialSelectionAssessment(
+  projectId: string,
+  scenarioId: string,
+): Promise<MaterialSelectionAssessment> {
+  return request(
+    `/api/projects/${encodeURIComponent(projectId)}/scenarios/${encodeURIComponent(scenarioId)}/material-selection/assessment`,
+  );
+}
+
+export function selectScenarioMaterial(
+  projectId: string,
+  scenarioId: string,
+  candidateId: string,
+  acknowledgeUnknownConstraints: boolean,
+): Promise<{ selected_material_id: string; scenario_id: string; assessment: MaterialSelectionAssessment }> {
+  return request(
+    `/api/projects/${encodeURIComponent(projectId)}/scenarios/${encodeURIComponent(scenarioId)}/material-selection/select`,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        candidate_id: candidateId,
+        acknowledge_unknown_constraints: acknowledgeUnknownConstraints,
+      }),
+    },
+  );
+}
+
+export function listMaterialEvidence(
+  projectId: string,
+  materialId: string,
+): Promise<MaterialPropertyEvidence[]> {
+  return request(
+    `/api/projects/${encodeURIComponent(projectId)}/materials/${encodeURIComponent(materialId)}/evidence`,
+  );
+}
+
+export function listMaterialEvidenceReviews(
+  projectId: string,
+  materialId: string,
+  evidenceId: string,
+): Promise<MaterialEvidenceReviewEvent[]> {
+  return request(
+    `/api/projects/${encodeURIComponent(projectId)}/materials/${encodeURIComponent(materialId)}/evidence/${encodeURIComponent(evidenceId)}/reviews`,
+  );
+}
+
+export function listMaterialEvidenceSources(limit = 200): Promise<MaterialEvidenceSource[]> {
+  return request(`/api/materials/evidence-sources?limit=${encodeURIComponent(String(limit))}`);
+}
+
+export function registerMaterialEvidenceSource(source: {
+  source_title: string;
+  authors?: string | null;
+  organization?: string | null;
+  publication_year?: number | null;
+  version?: string | null;
+  doi?: string | null;
+  url?: string | null;
+  stable_identifier?: string | null;
+  publisher?: string | null;
+  source_type:
+    | "peer_reviewed_paper"
+    | "technical_report"
+    | "institutional_dataset"
+    | "workbook"
+    | "manufacturer_data"
+    | "other";
+  document_access_status?:
+    | "not_checked"
+    | "accessible_document"
+    | "metadata_only"
+    | "abstract_only"
+    | "paywalled"
+    | "inaccessible"
+    | "available_local_file";
+  license_metadata?: string | null;
+  retrieval_date?: string | null;
+  source_file_sha256?: string | null;
+  metadata_values?: Record<string, unknown>;
+}): Promise<{ source: MaterialEvidenceSource; created: boolean }> {
+  return request("/api/materials/evidence-sources", {
+    method: "POST",
+    body: JSON.stringify(source),
+  });
+}
+
+export function addMaterialEvidence(
+  projectId: string,
+  materialId: string,
+  evidence: {
+    source_record_id?: string | null;
+    property_key?: string | null;
+    property_name: string;
+    raw_value: string;
+    raw_unit: string | null;
+    normalized_value: number | null;
+    normalized_unit: string | null;
+    measurement_method?: string | null;
+    measurement_temperature_value?: number | null;
+    measurement_temperature_unit?: string | null;
+    measurement_pressure_value?: number | null;
+    measurement_pressure_unit?: string | null;
+    pressure_basis?: string | null;
+    gas_composition?: Record<string, unknown> | null;
+    gas_mixture_type?: "pure_gas" | "mixed_gas" | null;
+    humidity_value?: number | null;
+    humidity_unit?: string | null;
+    concentration_basis?: string | null;
+    operating_mode?: string | null;
+    cycle_number?: number | null;
+    test_duration_value?: number | null;
+    test_duration_unit?: string | null;
+    uncertainty?: Record<string, unknown> | null;
+    conditions: Record<string, unknown>;
+    applicable_technology: string | null;
+    validity_range: Record<string, unknown>;
+    evidence_category: string;
+    lifecycle_status?: "DISCOVERED" | "EXTRACTED" | "NEEDS_REVIEW";
+    source_type?: MaterialEvidenceSource["source_type"] | null;
+    document_access_status?: MaterialEvidenceSource["document_access_status"] | null;
+    source_title: string | null;
+    source_publisher: string | null;
+    source_authors: string | null;
+    source_doi: string | null;
+    source_url: string | null;
+    source_location: string | null;
+    source_year?: number | null;
+    source_version?: string | null;
+    source_license?: string | null;
+    source_file_sha256?: string | null;
+    supporting_excerpt?: string | null;
+    derived_value?: number | null;
+    derived_unit?: string | null;
+    derivation_equation?: string | null;
+    derivation_input_evidence_ids?: string[] | null;
+    derivation_assumptions?: string[] | null;
+    derivation_applicability?: Record<string, unknown> | null;
+    derivation_version?: string | null;
+    data_classification: string;
+    warnings: string[];
+  },
+): Promise<MaterialPropertyEvidence & { created: boolean }> {
+  return request(
+    `/api/projects/${encodeURIComponent(projectId)}/materials/${encodeURIComponent(materialId)}/evidence`,
+    { method: "POST", body: JSON.stringify(evidence) },
+  );
+}
+
+export function reviewMaterialEvidence(
+  projectId: string,
+  materialId: string,
+  evidenceId: string,
+  action: "ACCEPTED" | "REJECTED" | "SUPERSEDED",
+  evidenceCategory:
+    | "experimental_measurement"
+    | "validated_model_parameter"
+    | "official_technical_model_results"
+    | "demonstration_scale_observation"
+    | "manufacturer_reported_data"
+    | "literature_estimate"
+    | "unverified_or_incomplete",
+  rationale: string,
+  checklist: Partial<MaterialEvidenceReviewChecklist> = {},
+  supersedingEvidenceId: string | null = null,
+): Promise<MaterialPropertyEvidence> {
+  return request(
+    `/api/projects/${encodeURIComponent(projectId)}/materials/${encodeURIComponent(materialId)}/evidence/${encodeURIComponent(evidenceId)}/review`,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        action,
+        evidence_category: evidenceCategory,
+        rationale,
+        checklist,
+        superseding_evidence_id: supersedingEvidenceId,
+      }),
+    },
+  );
+}
+
+export function getMaterialQualification(
+  projectId: string,
+  materialId: string,
+  family: string,
+  mode?: string,
+): Promise<Record<string, unknown>> {
+  const query = new URLSearchParams({ family });
+  if (mode) query.set("mode", mode);
+  return request(
+    `/api/projects/${encodeURIComponent(projectId)}/materials/${encodeURIComponent(materialId)}/qualification?${query.toString()}`,
+  );
+}
+
+export function compareMaterialEvidence(
+  projectId: string,
+  propertyKey: string,
+  evidenceIds: string[],
+): Promise<Record<string, unknown>> {
+  return request(
+    `/api/projects/${encodeURIComponent(projectId)}/materials/evidence-comparability`,
+    { method: "POST", body: JSON.stringify({ property_key: propertyKey, evidence_ids: evidenceIds }) },
+  );
+}
+
+export function getMaterialPropertyTemplates(
+  family: string,
+  mode?: string,
+): Promise<Record<string, unknown>> {
+  const query = new URLSearchParams({ family });
+  if (mode) query.set("mode", mode);
+  return request(`/api/material-evidence/property-templates?${query.toString()}`);
+}
+
+export function getProjectTechnologyScreening(
+  projectId: string,
+  scenarioId: string | null,
+): Promise<ProjectTechnologyScreening> {
+  const query = scenarioId ? `?scenario_id=${encodeURIComponent(scenarioId)}` : "";
+  return request(
+    `/api/process/projects/${encodeURIComponent(projectId)}/technology-screening${query}`,
+  );
+}
+
+export function runProjectTechnologyScreening(
+  projectId: string,
+  scenarioId: string | null,
+): Promise<ProjectTechnologyScreening> {
+  const query = scenarioId ? `?scenario_id=${encodeURIComponent(scenarioId)}` : "";
+  return request(
+    `/api/process/projects/${encodeURIComponent(projectId)}/technology-screening/run${query}`,
+    { method: "POST" },
+  );
+}
+
+export interface EngineeringModelDescriptor {
+  model_id: string;
+  name: string;
+  technology: string;
+  model_type: string;
+  validation_status: string;
+  source_ids: string[];
+  required_inputs: string[];
+  optional_inputs: string[];
+}
+
+export interface EngineeringModelRun {
+  run_id: string;
+  project_id: string;
+  scenario_id: string | null;
+  engineering_basis_version: string;
+  basis_revision: string;
+  model_id: string;
+  model_version: string;
+  technology_id: string;
+  material_id: string | null;
+  input_hash: string;
+  input_values: Record<string, unknown>;
+  input_units: Record<string, unknown>;
+  input_source_ids: string[];
+  assumptions: Record<string, unknown>[];
+  outputs: Record<string, unknown>;
+  output_units: Record<string, unknown>;
+  balance_errors: Record<string, unknown>;
+  warnings: string[];
+  missing_inputs: string[];
+  limitations: string[];
+  evidence_references: string[];
+  status: "ready" | "preliminary" | "blocked" | "unsupported" | "out_of_domain" | "invalid_inputs" | "balance_failed";
+  is_stale: boolean;
+  stale_reason: string | null;
+  execution_timestamp: string;
+  created_at: string;
+}
+
+export interface ProcessSynthesisRun {
+  id: string;
+  project_id: string;
+  scenario_id: string;
+  engineering_model_run_id: string | null;
+  engineering_basis_version: string;
+  basis_revision: string;
+  input_hash: string;
+  status: "ready" | "completed_with_warnings" | "blocked" | "stale" | "failed";
+  unit_operations: Record<string, unknown>[];
+  streams: Record<string, unknown>[];
+  equipment: Record<string, unknown>[];
+  balance_status: Record<string, unknown>;
+  warnings: string[];
+  limitations: string[];
+  missing_inputs: string[];
+  is_stale: boolean;
+  stale_reason: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CCUSPilotRun {
+  id: string;
+  project_id: string;
+  scenario_id: string;
+  engineering_model_run_id: string | null;
+  basis_revision: string;
+  input_hash: string;
+  status: "ready" | "completed_with_warnings" | "blocked" | "failed";
+  input_snapshot: Record<string, unknown>;
+  results: Record<string, unknown>;
+  assumptions: Record<string, unknown>[];
+  warnings: string[];
+  missing_inputs: string[];
+  created_at: string;
+  updated_at: string;
+}
+
+export function runPilotAssessment(
+  projectId: string,
+  scenarioId: string,
+): Promise<CCUSPilotRun> {
+  return request(
+    `/api/process/projects/${encodeURIComponent(projectId)}/scenarios/${encodeURIComponent(scenarioId)}/pilot/run`,
+    { method: "POST" },
+  );
+}
+
+export function getPilotAssessment(
+  projectId: string,
+  scenarioId: string,
+): Promise<CCUSPilotRun> {
+  return request(
+    `/api/process/projects/${encodeURIComponent(projectId)}/scenarios/${encodeURIComponent(scenarioId)}/pilot`,
+  );
+}
+
+export interface ProjectWorkflowStatus {
+  id?: string;
+  project_id: string;
+  scenario_id: string | null;
+  engineering_basis_version: string;
+  basis_revision: string;
+  status: "pending" | "running" | "completed" | "completed_with_warnings" | "blocked" | "failed";
+  stages: {
+    name: string;
+    status: string;
+    references: string[];
+    warnings: string[];
+    blocking_reasons: string[];
+  }[];
+  warnings: string[];
+  blocking_reasons: string[];
+  started_at?: string;
+  completed_at?: string | null;
+}
+
+export function listEngineeringModels(): Promise<{ models: EngineeringModelDescriptor[]; sources: Record<string, unknown>[] }> {
+  return request("/api/engineering-models");
+}
+
+export function runEngineeringModel(
+  projectId: string,
+  scenarioId: string,
+  modelId: string,
+  payload: Record<string, unknown>,
+): Promise<EngineeringModelRun> {
+  return request(
+    `/api/process/projects/${encodeURIComponent(projectId)}/scenarios/${encodeURIComponent(scenarioId)}/engineering-models/${encodeURIComponent(modelId)}/run`,
+    { method: "POST", body: JSON.stringify(payload) },
+  );
+}
+
+export function listEngineeringModelRuns(
+  projectId: string,
+  scenarioId: string | null = null,
+): Promise<EngineeringModelRun[]> {
+  const query = scenarioId ? `?scenario_id=${encodeURIComponent(scenarioId)}` : "";
+  return request(`/api/process/projects/${encodeURIComponent(projectId)}/engineering-model-runs${query}`);
+}
+
+export function generateProcessSynthesis(
+  projectId: string,
+  scenarioId: string,
+): Promise<ProcessSynthesisRun> {
+  return request(
+    `/api/process/projects/${encodeURIComponent(projectId)}/scenarios/${encodeURIComponent(scenarioId)}/process-synthesis`,
+    { method: "POST" },
+  );
+}
+
+export function getProcessSynthesis(
+  projectId: string,
+  scenarioId: string,
+): Promise<ProcessSynthesisRun> {
+  return request(
+    `/api/process/projects/${encodeURIComponent(projectId)}/scenarios/${encodeURIComponent(scenarioId)}/process-synthesis`,
+  );
+}
+
+export function getProjectWorkflow(
+  projectId: string,
+  scenarioId: string | null = null,
+): Promise<ProjectWorkflowStatus> {
+  const query = scenarioId ? `?scenario_id=${encodeURIComponent(scenarioId)}` : "";
+  return request(`/api/process/projects/${encodeURIComponent(projectId)}/workflow${query}`);
+}
+
+export function runProjectWorkflow(
+  projectId: string,
+  scenarioId: string | null = null,
+): Promise<ProjectWorkflowStatus> {
+  const query = scenarioId ? `?scenario_id=${encodeURIComponent(scenarioId)}` : "";
+  return request(
+    `/api/process/projects/${encodeURIComponent(projectId)}/workflow/run${query}`,
+    { method: "POST" },
+  );
+}
+
+export function generateProjectScenarios(
+  projectId: string,
+  scenarioId: string | null,
+): Promise<GeneratedScenarioBatch> {
+  return request(
+    `/api/process/projects/${encodeURIComponent(projectId)}/scenarios/generate`,
+    {
+      method: "POST",
+      body: JSON.stringify({ scenario_id: scenarioId }),
+    },
+  );
+}
+
 export function createProcessScenario(
   projectId: string,
   input: {
@@ -1246,6 +2458,24 @@ export function renameProcessScenario(
     {
       method: "PATCH",
       body: JSON.stringify(notes === undefined ? { name } : { name, notes }),
+    },
+  );
+}
+
+export function saveProcessScenarioAnalysisInputs(
+  projectId: string,
+  scenarioId: string,
+  scenarioName: string,
+  analysisInputs: Record<string, unknown>,
+): Promise<ProcessScenario> {
+  return request(
+    `/api/process/projects/${encodeURIComponent(projectId)}/scenarios/${encodeURIComponent(scenarioId)}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({
+        name: scenarioName,
+        analysis_inputs: analysisInputs,
+      }),
     },
   );
 }
@@ -1310,6 +2540,47 @@ export function compareProcessScenarios(
   );
 }
 
+export function compareIndependentEngineeringScenarios(
+  projectId: string,
+  scenarioIds: string[],
+): Promise<IndependentScenarioComparisonResult> {
+  return request(
+    `/api/process/projects/${encodeURIComponent(projectId)}/scenarios/engineering-compare`,
+    {
+      method: "POST",
+      body: JSON.stringify({ scenario_ids: scenarioIds }),
+    },
+  );
+}
+
+export interface PresentationEngineeringEvaluation {
+  mode: "live_engineering";
+  phase1_phase2: Record<string, unknown>;
+  phase3: Record<string, unknown>;
+  phase4: Record<string, unknown>;
+  scenarios: unknown;
+}
+
+export async function evaluatePresentationEngineering(
+  snapshot: Record<string, unknown>,
+  scenarios: Array<Record<string, unknown>>,
+): Promise<PresentationEngineeringEvaluation> {
+  const response = await fetch(`${API_BASE_URL}/api/demo/engineering-evaluate`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    credentials: "include",
+    body: JSON.stringify({ snapshot, scenarios }),
+  });
+  if (!response.ok) {
+    throw new ApiError(
+      `Presentation engineering evaluation failed with status ${response.status}.`,
+      response.status,
+      "http",
+    );
+  }
+  return await response.json() as PresentationEngineeringEvaluation;
+}
+
 export function getMaterialVersions(materialId: string): Promise<{
   version: number;
   snapshot: Record<string, unknown>;
@@ -1327,6 +2598,36 @@ export function listScientificParameters(projectId: string): Promise<ScientificP
   return request(
     `/api/projects/${encodeURIComponent(projectId)}/scientific-parameters`,
   );
+}
+
+export function listEngineeringReferenceWorkbooks(): Promise<EngineeringReferenceWorkbook[]> {
+  return request("/api/reference-library/workbooks");
+}
+
+export function listEngineeringReferenceRecords(
+  filters: {
+    reference_domain?: string;
+    source_filename?: string;
+    worksheet_name?: string;
+    search?: string;
+    offset?: number;
+    limit?: number;
+  } = {},
+): Promise<EngineeringReferenceRecordPage> {
+  const query = new URLSearchParams();
+  for (const key of [
+    "reference_domain",
+    "source_filename",
+    "worksheet_name",
+    "search",
+    "offset",
+    "limit",
+  ] as const) {
+    const value = filters[key];
+    if (value !== undefined && value !== "") query.set(key, String(value));
+  }
+  if (!query.has("limit")) query.set("limit", "250");
+  return request(`/api/reference-library/records?${query.toString()}`);
 }
 
 export function createScientificParameter(

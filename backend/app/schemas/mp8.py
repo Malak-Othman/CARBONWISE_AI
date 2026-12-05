@@ -67,6 +67,7 @@ class OptimizationRequest(StrictModel):
         "minimize_energy",
         "minimize_adsorbent",
         "minimize_cost_per_tonne",
+        "maximize_net_avoided",
         "balanced_capture_economics",
     ]
     decision_variables: dict[str, dict[str, Any]] = Field(default_factory=dict)

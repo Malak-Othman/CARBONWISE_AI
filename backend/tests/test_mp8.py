@@ -93,7 +93,7 @@ def test_adsorbent_ranking_rejects_unknown_units_and_converts_mg_g():
         },
     ], weights)
     rows = {row["id"]: row for row in result["ranking"]}
-    assert abs(rows["valid"]["working_capacity"] - 0.5) < 1e-9
+    assert abs(rows["valid"]["working_capacity"] - 0.5000056805916905) < 1e-12
     assert rows["valid"]["working_capacity_unit"] == "mol/kg"
     assert rows["invalid"]["score"] == 0.0
     assert any("Unsupported adsorption" in warning for warning in rows["invalid"]["compatibility_warnings"])

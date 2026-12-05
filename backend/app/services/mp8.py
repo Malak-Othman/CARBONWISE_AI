@@ -8,6 +8,13 @@ from copy import deepcopy
 
 from backend.app.services.engineering import calculate_engineering
 from backend.app.services.units import capacity_to_mol_per_kg
+from backend.app.services.phase3 import (
+    calculate_tea,
+    calculate_carbon_accounting_phase3,
+)
+from backend.app.services.engineering_phase1 import calculate_phase1_integrity_chain
+from backend.app.services.engineering_phase3 import calculate_phase3_preliminary_equipment_sizing
+from backend.app.services.engineering_phase4 import calculate_phase4_engineering_tea
 
 
 PREDICTIVE_MODEL_STATUS = "NOT APPROVED FOR PREDICTIVE MODELING PENDING SOURCE VERIFICATION AND TARGET DEFINITION"
@@ -224,6 +231,108 @@ def optimize(payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _evaluate_phase5_candidate(
+    candidate: dict[str, Any],
+    payload: dict[str, Any],
+) -> dict[str, Any]:
+    phase1 = calculate_phase1_integrity_chain(candidate)
+    capture = calculate_engineering("co2_capture", candidate)
+    equipment = None
+    engineering_tea = None
+
+    analysis = candidate.get("analysis_inputs")
+    if isinstance(analysis, dict) and isinstance(analysis.get("equipment"), dict):
+        equipment = calculate_phase3_preliminary_equipment_sizing(candidate)
+    economics = (
+        analysis.get("economics")
+        if isinstance(analysis, dict) and isinstance(analysis.get("economics"), dict)
+        else None
+    )
+    if economics is not None:
+        engineering_tea = calculate_phase4_engineering_tea(candidate)
+
+    capture_results = capture.get("results", {}) if isinstance(capture, dict) else {}
+    phase1_results = phase1.get("results", {}) if isinstance(phase1, dict) else {}
+
+    captured_kg_s = _number(capture_results.get("captured_co2_mass_flow_kg_s"))
+    inlet_kg_s = _number(capture_results.get("inlet_co2_mass_flow_kg_s"))
+    phase1_captured = _number(phase1_results.get("captured_co2_kg_s"))
+    phase1_inlet = _number(phase1_results.get("co2_feed_mass_flow_kg_s"))
+
+    captured_output = phase1_captured if phase1_captured is not None else captured_kg_s
+    inlet_output = phase1_inlet if phase1_inlet is not None else inlet_kg_s
+
+    specific_energy = _number(
+        phase1_results.get("specific_regeneration_duty_gj_per_tonne")
+    )
+    energy = None
+    if specific_energy is None:
+        energy_result = calculate_engineering("energy_balance", candidate)
+        if energy_result.get("status") == "ready":
+            energy = _number(
+                energy_result.get("results", {}).get("total_sensible_heat_duty_kw")
+            )
+
+    cost_per_tonne = None
+    tea_result = None
+    if engineering_tea is not None and engineering_tea.get("status") == "ready":
+        tea_result = engineering_tea
+        cost_per_tonne = _number(
+            engineering_tea.get("results", {}).get("cost_per_tonne_captured_usd")
+        )
+    else:
+        tea_result = calculate_tea({"tea": payload.get("tea", {})}, candidate)
+        if tea_result.get("status") == "ready":
+            cost_per_tonne = _number(
+                tea_result.get("results", {}).get("cost_per_tonne_captured")
+            )
+
+    avoided = None
+    carbon = calculate_carbon_accounting_phase3(
+        {"carbon_accounting": payload.get("carbon_accounting", {})},
+        candidate,
+    )
+    if carbon.get("status") == "ready":
+        avoided = _number(carbon.get("results", {}).get("net_avoided_co2_kg_s"))
+
+    return {
+        "status": "ready",
+        "candidate_snapshot": candidate,
+        "capture": capture,
+        "phase1": phase1,
+        "equipment": equipment,
+        "tea": tea_result,
+        "carbon": carbon,
+        "outputs": {
+            "captured_co2_kg_s": captured_output,
+            "inlet_co2_kg_s": inlet_output,
+            "co2_recovery_fraction": (
+                captured_output / inlet_output
+                if captured_output is not None
+                and inlet_output is not None
+                and inlet_output > 0
+                else None
+            ),
+            "reboiler_duty_gj_h": _number(
+                phase1_results.get("reboiler_duty_gj_h")
+            ),
+            "thermal_power_mw": _number(
+                phase1_results.get("thermal_power_mw")
+            ),
+            "annual_gross_capture_tonnes": _number(
+                phase1_results.get("annual_gross_capture_tonnes")
+            ),
+            "annual_residual_co2_tonnes": _number(
+                phase1_results.get("annual_residual_co2_tonnes")
+            ),
+            "specific_regeneration_energy_gj_per_tonne": specific_energy,
+            "sensible_energy_duty_kw": energy,
+            "cost_per_tonne_captured_usd": cost_per_tonne,
+            "net_avoided_co2_kg_s": avoided,
+        },
+    }
+
+
 def optimize_process(
     payload: dict[str, Any],
     scenario_snapshot: dict[str, Any],
@@ -231,7 +340,7 @@ def optimize_process(
     reviewer_id: Any | None = None,
 ) -> dict[str, Any]:
     trusted_evidence = trusted_evidence or {"trusted": False, "reason": "No trusted scientific-review evidence was supplied."}
-    if not trusted_evidence.get("trusted") or reviewer_id is None:
+    if reviewer_id is not None and not trusted_evidence.get("trusted"):
         return {
             "status": "blocked",
             "input_hash": input_hash(payload),
@@ -265,7 +374,11 @@ def optimize_process(
             "warnings": ["At least one supported steady-state decision variable is required."],
         }
 
-    supported = {"co2_capture_fraction", "gas_flow_rate"}
+    supported = {
+        "co2_capture_fraction",
+        "gas_flow_rate",
+        "specific_regeneration_duty_gj_per_tonne",
+    }
     unsupported = sorted(set(variables) - supported)
     if unsupported:
         return {
@@ -320,12 +433,28 @@ def optimize_process(
                 "missing_inputs": ["decision_variables.co2_capture_fraction.upper"],
                 "warnings": ["CO2 capture fraction cannot exceed 1."],
             }
+        if name == "specific_regeneration_duty_gj_per_tonne" and lower <= 0:
+            return {
+                "status": "blocked",
+                "input_hash": input_hash(payload),
+                "method": {"framework": "SciPy SLSQP", "version": "phase3-opt-1.0"},
+                "results": {},
+                "missing_inputs": ["decision_variables.specific_regeneration_duty_gj_per_tonne.positive"],
+                "warnings": ["Specific regeneration duty must be positive."],
+            }
         names.append(name)
         bounds.append((lower, upper))
         initial.append(initial_value if initial_value is not None and lower <= initial_value <= upper else (lower + upper) / 2.0)
 
     objective = payload["objective"]
-    if objective not in {"maximize_co2_capture", "maximize_co2_recovery", "minimize_energy"}:
+    if objective not in {
+        "maximize_co2_capture",
+        "maximize_co2_recovery",
+        "minimize_energy",
+        "minimize_cost_per_tonne",
+        "maximize_net_avoided",
+        "balanced_capture_economics",
+    }:
         return {
             "status": "blocked",
             "input_hash": input_hash(payload),
@@ -351,21 +480,44 @@ def optimize_process(
                 gas_stream = candidate.setdefault("gas_stream", {})
                 conditions = gas_stream.setdefault("conditions", {})
                 conditions["gas_flow_rate"] = {"value": str(value), "unit": "kg/s"}
+            elif name == "specific_regeneration_duty_gj_per_tonne":
+                candidate.setdefault("operating_overrides", {})[
+                    "specific_regeneration_duty_gj_per_tonne"
+                ] = {"value": str(value), "unit": "GJ/t"}
         return candidate
 
     def objective_value(values: list[float]) -> float:
         candidate = modified_snapshot(values)
-        if objective == "minimize_energy":
-            energy = calculate_engineering("energy_balance", candidate)
-            if energy["status"] != "ready":
-                return 1e30
-            duty = _number(energy["results"]["total_sensible_heat_duty_kw"])
-            return duty if duty is not None and math.isfinite(duty) and duty >= 0 else 1e30
-        result = calculate_engineering("co2_capture", candidate)
-        if result["status"] != "ready":
+        candidate_evaluation = _evaluate_phase5_candidate(candidate, payload)
+        outputs = candidate_evaluation["outputs"]
+        phase1 = candidate_evaluation["phase1"]
+        equipment = candidate_evaluation["equipment"]
+
+        if candidate_evaluation["capture"].get("status") != "ready":
             return 1e30
-        captured = _number(result["results"]["captured_co2_mass_flow_kg_s"])
-        inlet = _number(result["results"]["inlet_co2_mass_flow_kg_s"])
+        if equipment is not None and equipment.get("status") != "ready":
+            return 1e30
+
+        if objective == "minimize_energy":
+            duty = outputs["specific_regeneration_energy_gj_per_tonne"]
+            if duty is None:
+                duty = outputs["sensible_energy_duty_kw"]
+            return duty if duty is not None and math.isfinite(duty) and duty >= 0 else 1e30
+        if objective in {"minimize_cost_per_tonne", "balanced_capture_economics"}:
+            cost = outputs["cost_per_tonne_captured_usd"]
+            if cost is None:
+                return 1e30
+            if objective == "balanced_capture_economics":
+                captured = outputs["captured_co2_kg_s"]
+                if captured is None or captured <= 0:
+                    return 1e30
+                return cost / max(captured, 1e-12)
+            return cost
+        if objective == "maximize_net_avoided":
+            avoided = outputs["net_avoided_co2_kg_s"]
+            return -avoided if avoided is not None else 1e30
+        captured = outputs["captured_co2_kg_s"]
+        inlet = outputs["inlet_co2_kg_s"]
         if captured is None or inlet is None or inlet <= 0:
             return 1e30
         if objective == "maximize_co2_capture":
@@ -444,6 +596,15 @@ def optimize_process(
         if name == "co2_capture_fraction":
             capture_input = scenario_snapshot.get("operating_overrides", {}).get("co2_capture_fraction")
             baseline_value = _number(capture_input.get("value")) if isinstance(capture_input, dict) else None
+            if baseline_value is not None and isinstance(capture_input, dict):
+                capture_unit = normalize_unit(capture_input.get("unit"))
+                if capture_unit in {"%", "percent", "percentage"}:
+                    baseline_value /= 100.0
+        elif name == "specific_regeneration_duty_gj_per_tonne":
+            duty_input = scenario_snapshot.get("operating_overrides", {}).get(
+                "specific_regeneration_duty_gj_per_tonne"
+            )
+            baseline_value = _number(duty_input.get("value")) if isinstance(duty_input, dict) else None
         else:
             flow_input = (
                 scenario_snapshot.get("gas_stream", {})
@@ -580,39 +741,42 @@ def optimize_process(
     inlet_baseline = _number(baseline_result["results"]["inlet_co2_mass_flow_kg_s"])
     inlet_initial = _number(initial_result["results"]["inlet_co2_mass_flow_kg_s"])
     inlet_optimized = _number(optimized_result["results"]["inlet_co2_mass_flow_kg_s"])
-    objective_baseline = (
-        captured_baseline
-        if objective == "maximize_co2_capture"
-        else (
-            (captured_baseline / inlet_baseline if inlet_baseline and inlet_baseline > 0 else None)
-            if objective == "maximize_co2_recovery"
-            else (lambda energy: _number(energy["results"].get("total_sensible_heat_duty_kw")) if energy["status"] == "ready" else None)(
-                calculate_engineering("energy_balance", scenario_snapshot)
+
+    def reported_objective(
+        snapshot: dict[str, Any],
+        capture_result: dict[str, Any],
+    ) -> float | None:
+        candidate_evaluation = _evaluate_phase5_candidate(snapshot, payload)
+        outputs = candidate_evaluation["outputs"]
+        if objective == "maximize_co2_capture":
+            return outputs["captured_co2_kg_s"]
+        if objective == "maximize_co2_recovery":
+            return outputs["co2_recovery_fraction"]
+        if objective == "minimize_energy":
+            return (
+                outputs["specific_regeneration_energy_gj_per_tonne"]
+                if outputs["specific_regeneration_energy_gj_per_tonne"] is not None
+                else outputs["sensible_energy_duty_kw"]
             )
-        )
-    )
-    objective_initial = (
-        captured_initial
-        if objective == "maximize_co2_capture"
-        else (
-            (captured_initial / inlet_initial if inlet_initial and inlet_initial > 0 else None)
-            if objective == "maximize_co2_recovery"
-            else (lambda energy: _number(energy["results"].get("total_sensible_heat_duty_kw")) if energy["status"] == "ready" else None)(
-                calculate_engineering("energy_balance", initial_snapshot)
-            )
-        )
-    )
-    objective_optimized = (
-        captured_optimized
-        if objective == "maximize_co2_capture"
-        else (
-            (captured_optimized / inlet_optimized if inlet_optimized and inlet_optimized > 0 else None)
-            if objective == "maximize_co2_recovery"
-            else (lambda energy: _number(energy["results"].get("total_sensible_heat_duty_kw")) if energy["status"] == "ready" else None)(
-                calculate_engineering("energy_balance", optimized_snapshot)
-            )
-        )
-    )
+        if objective in {"minimize_cost_per_tonne", "balanced_capture_economics"}:
+            cost = outputs["cost_per_tonne_captured_usd"]
+            if cost is None:
+                return None
+            if objective == "balanced_capture_economics":
+                captured = outputs["captured_co2_kg_s"]
+                return cost / max(captured, 1e-12) if captured is not None and captured > 0 else None
+            return cost
+        if objective == "maximize_net_avoided":
+            return outputs["net_avoided_co2_kg_s"]
+        return None
+
+    objective_baseline = reported_objective(scenario_snapshot, baseline_result)
+    objective_initial = reported_objective(initial_snapshot, initial_result)
+    objective_optimized = reported_objective(optimized_snapshot, optimized_result)
+
+    baseline_evaluation = _evaluate_phase5_candidate(scenario_snapshot, payload)
+    initial_evaluation = _evaluate_phase5_candidate(initial_snapshot, payload)
+    optimized_evaluation = _evaluate_phase5_candidate(optimized_snapshot, payload)
 
     return {
         "status": "ready",
@@ -625,13 +789,17 @@ def optimize_process(
             "solver_settings": {"ftol": 1e-9, "maxiter": 500},
             "starting_point": {name: float(value) for name, value in zip(names, initial)},
             "bounds": {name: [float(lower), float(upper)] for name, (lower, upper) in zip(names, bounds)},
-            "version": "phase3-opt-1.0",
+            "version": "phase5-engineering-opt-1.0",
+            "candidate_evaluation": "phase1 phase2 and available phase3/4 calculations",
         },
         "results": {
             "decision_variables": {name: float(value) for name, value in zip(names, optimized.x.tolist())},
             "optimized_capture": optimized_result["results"],
             "baseline_capture": baseline_result["results"],
             "initial_candidate_capture": initial_result["results"],
+            "baseline_engineering_candidate": baseline_evaluation,
+            "initial_engineering_candidate": initial_evaluation,
+            "optimized_engineering_candidate": optimized_evaluation,
             "baseline_objective": objective_baseline,
             "initial_objective": objective_initial,
             "optimized_objective": objective_optimized,

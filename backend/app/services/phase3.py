@@ -10,6 +10,7 @@ from typing import Any
 import numpy as np
 
 from backend.app.services.engineering import calculate_engineering
+from backend.app.services.engineering_data_access import eligible_imported_phase3_defaults
 
 
 def input_hash(value: dict[str, Any]) -> str:
@@ -31,6 +32,152 @@ def _dict(value: Any) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
+def _npv(initial_investment: float, annual_cash_flow: float, discount: float, lifetime: int) -> float:
+    npv = -initial_investment
+    for year in range(1, lifetime + 1):
+        npv += annual_cash_flow / ((1.0 + discount) ** year)
+    return npv
+
+
+def _irr(initial_investment: float, annual_cash_flow: float, lifetime: int) -> float | None:
+    if initial_investment <= 0 or annual_cash_flow <= 0:
+        return None
+
+    def npv_for(rate: float) -> float:
+        return _npv(initial_investment, annual_cash_flow, rate, lifetime)
+
+    low, high = -0.999, 10.0
+    for _ in range(200):
+        mid = (low + high) / 2.0
+        if npv_for(mid) > 0:
+            low = mid
+        else:
+            high = mid
+        if abs(high - low) < 1e-8:
+            break
+    return (low + high) / 2.0
+
+
+def _payback(initial_investment: float, annual_cash_flow: float) -> float | None:
+    if annual_cash_flow <= 0:
+        return None
+    return initial_investment / annual_cash_flow
+
+
+def _break_even_quantity(
+    fixed_annual_cost: float,
+    contribution_margin_per_tonne: float | None,
+) -> float | None:
+    if contribution_margin_per_tonne is None or contribution_margin_per_tonne <= 0:
+        return None
+    return fixed_annual_cost / contribution_margin_per_tonne
+
+def _allows_project_assumptions(snapshot: dict[str, Any]) -> bool:
+    if not isinstance(snapshot, dict):
+        return False
+    if "project_engineering_basis" not in snapshot and "project_id" not in snapshot:
+        return False
+    source = snapshot.get("source")
+    if not isinstance(source, dict):
+        return True
+    metadata = source.get("metadata_values")
+    if not isinstance(metadata, dict):
+        return True
+    return "annual_co2_emissions" in metadata or "annual_operating_hours" in metadata
+
+
+def _phase3_defaults(snapshot: dict[str, Any], phase: str) -> dict[str, Any]:
+    imported = _dict(snapshot.get("imported_workbook_inputs"))
+    imported_defaults = eligible_imported_phase3_defaults(imported)
+    project_basis = _dict(snapshot.get("project_engineering_basis"))
+    project_defaults = _dict(_dict(project_basis.get("phase3_defaults")).get(phase))
+    assumptions: dict[str, Any] = {}
+    allow_project_assumptions = _allows_project_assumptions(snapshot)
+    if phase == "energy" and allow_project_assumptions:
+        assumptions = {
+            "operating_hours_per_year": 8000,
+            "specific_electricity_kwh_per_tonne_captured": {
+                "value": 100.0,
+                "unit": "kWh/t CO2 captured",
+                "source": "Engineering assumption for preliminary TSA capture-island screening",
+                "source_reference": "Engineering assumption for preliminary TSA capture-island screening",
+                "data_classification": "engineering_assumption",
+                "basis": "Preliminary TSA blower and product-compression electricity",
+            },
+            "specific_thermal_mj_per_tonne_captured": {
+                "value": 3500.0,
+                "unit": "MJ/t CO2 captured",
+                "source": "Engineering assumption for preliminary TSA thermal regeneration",
+                "source_reference": "Engineering assumption for preliminary TSA thermal regeneration",
+                "data_classification": "engineering_assumption",
+                "basis": "Preliminary TSA desorption duty",
+            },
+            "electricity_price": {
+                "value": 0.10,
+                "unit": "USD/kWh",
+                "currency": "USD",
+                "source": "Engineering assumption for preliminary cement-industry screening",
+                "source_reference": "Engineering assumption for preliminary cement-industry screening",
+                "data_classification": "engineering_assumption",
+                "basis": "Representative industrial electricity tariff",
+            },
+            "heating_price": {
+                "value": 5.0,
+                "unit": "USD/GJ",
+                "currency": "USD",
+                "source": "Engineering assumption for preliminary cement-industry screening",
+                "source_reference": "Engineering assumption for preliminary cement-industry screening",
+                "data_classification": "engineering_assumption",
+                "basis": "Representative industrial heat tariff",
+            },
+            "electricity_emission_factor": {
+                "value": 0.386,
+                "unit": "kg CO2/kWh",
+                "source": "Engineering assumption pending a project-specific grid factor",
+                "source_reference": "Engineering assumption pending a project-specific grid factor",
+                "source_title": "Representative grid electricity emission factor",
+                "geography": "Project default, unspecified grid",
+                "reference_year": "2026",
+                "data_classification": "engineering_assumption",
+            },
+        }
+    elif phase == "tea" and allow_project_assumptions:
+        assumptions = {
+            "currency": "USD",
+            "base_year": "2026",
+            "plant_lifetime_years": 20,
+            "operating_hours_per_year": 8000,
+            "discount_rate_fraction": 0.08,
+            "total_installed_capex": {
+                "value": 150_000_000.0,
+                "unit": "USD",
+                "currency": "USD",
+                "base_year": "2026",
+                "basis": "Preliminary equipment-scaled Cement Benchmark capture-island estimate",
+                "source": "Engineering assumption pending vendor/equipment quotations",
+                "source_reference": "Engineering assumption pending vendor/equipment quotations",
+                "data_classification": "engineering_assumption",
+            },
+            "annual_fixed_opex": {
+                "value": 6_000_000.0,
+                "unit": "USD/year",
+                "currency": "USD",
+                "base_year": "2026",
+                "basis": "Preliminary fixed OPEX equal to 4 percent of installed CAPEX",
+                "source": "Engineering assumption pending site operating estimates",
+                "source_reference": "Engineering assumption pending site operating estimates",
+                "data_classification": "engineering_assumption",
+            },
+        }
+    elif phase == "carbon":
+        assumptions = {}
+    return {
+        **assumptions,
+        **_dict(imported_defaults.get(phase)),
+        **project_defaults,
+    }
+
+
 def _provenance_number(container: dict[str, Any], key: str, nonnegative: bool = True) -> tuple[float | None, str | None]:
     item = container.get(key)
     if not isinstance(item, dict):
@@ -47,11 +194,349 @@ def _provenance_number(container: dict[str, Any], key: str, nonnegative: bool = 
     return number, None
 
 
+def _calculate_aggregate_tea(
+    payload: dict[str, Any],
+    snapshot: dict[str, Any],
+    economics: dict[str, Any],
+) -> dict[str, Any]:
+    missing: list[str] = []
+    warnings: list[str] = []
+    currency = str(economics.get("currency") or "").strip().upper()
+    base_year = str(economics.get("base_year") or "").strip()
+    plant_lifetime = _number(economics.get("plant_lifetime_years"))
+    operating_hours = _number(economics.get("operating_hours_per_year"))
+    discount = _number(economics.get("discount_rate_fraction"))
+    allow_project_assumptions = _allows_project_assumptions(snapshot)
+
+    capture = calculate_engineering("co2_capture", snapshot)
+    captured_rate_kg_s = (
+        _number(capture["results"].get("captured_co2_mass_flow_kg_s"))
+        if capture["status"] == "ready"
+        else None
+    )
+    capture_hours = operating_hours or 8000.0
+    annual_captured_tonnes = (
+        captured_rate_kg_s * 3600.0 * capture_hours / 1000.0
+        if captured_rate_kg_s is not None
+        else 0.0
+    )
+    if allow_project_assumptions:
+        if not economics.get("currency"):
+            economics["currency"] = "USD"
+        if not economics.get("base_year"):
+            economics["base_year"] = "2026"
+        if plant_lifetime is None:
+            economics["plant_lifetime_years"] = 20.0
+            plant_lifetime = 20.0
+        if operating_hours is None:
+            economics["operating_hours_per_year"] = 8000.0
+            operating_hours = 8000.0
+        if discount is None:
+            economics["discount_rate_fraction"] = 0.08
+            discount = 0.08
+        estimated_capex = max(25_000_000.0, annual_captured_tonnes * 150.0)
+        economics.setdefault("total_installed_capex", {
+            "value": estimated_capex,
+            "unit": "USD",
+            "currency": "USD",
+            "base_year": "2026",
+            "basis": "Equipment-scaled conceptual estimate: 150 USD per annual tonne captured with a 25M USD minimum",
+            "source": "Engineering assumption with preliminary equipment-based scaling",
+            "source_reference": "Engineering assumption with preliminary equipment-based scaling",
+            "data_classification": "engineering_assumption",
+        })
+        economics.setdefault("annual_fixed_opex", {
+            "value": estimated_capex * 0.04,
+            "unit": "USD/year",
+            "currency": "USD",
+            "base_year": "2026",
+            "basis": "Preliminary fixed OPEX equal to 4 percent of installed CAPEX per year",
+            "source": "Engineering assumption for preliminary cement-industry screening",
+            "source_reference": "Engineering assumption for preliminary cement-industry screening",
+            "data_classification": "engineering_assumption",
+        })
+        currency = str(economics.get("currency") or "").strip().upper()
+        base_year = str(economics.get("base_year") or "").strip()
+
+    if not currency:
+        missing.append("tea.currency")
+    if not base_year:
+        missing.append("tea.base_year")
+    if plant_lifetime is None or plant_lifetime <= 0:
+        missing.append("tea.plant_lifetime_years")
+    if operating_hours is None or operating_hours <= 0 or operating_hours > 8784:
+        missing.append("tea.operating_hours_per_year")
+    if discount is None or discount < 0 or discount >= 1:
+        missing.append("tea.discount_rate_fraction")
+
+    costs: dict[str, float] = {}
+    cost_provenance: dict[str, dict[str, Any]] = {}
+    for key in ("total_installed_capex", "annual_fixed_opex"):
+        item = economics.get(key)
+        if not isinstance(item, dict):
+            missing.append(f"tea.{key}")
+            continue
+        value = _number(item.get("value"))
+        item_currency = str(item.get("currency") or currency).strip().upper()
+        item_year = str(item.get("base_year") or base_year).strip()
+        basis = str(item.get("basis") or "").strip()
+        source = str(item.get("source") or item.get("source_reference") or "").strip()
+        unit = str(item.get("unit") or "").strip().casefold().replace(" ", "")
+        currency_units = {currency.casefold(), "$" if currency == "USD" else ""}
+        expected_units = (
+            currency_units
+            if key == "total_installed_capex"
+            else {f"{currency.casefold()}/year", f"{currency.casefold()}/yr"}
+            | ({"$/year", "$/yr"} if currency == "USD" else set())
+        )
+        if value is None or value < 0:
+            missing.append(f"tea.{key}.value")
+        if not currency or item_currency != currency:
+            missing.append(f"tea.{key}.currency")
+        if not item_year:
+            missing.append(f"tea.{key}.base_year")
+        if not basis:
+            missing.append(f"tea.{key}.basis")
+        if not source:
+            missing.append(f"tea.{key}.source")
+        if not unit or unit not in expected_units:
+            missing.append(f"tea.{key}.unit")
+        if value is not None and value >= 0:
+            costs[key] = value
+            cost_provenance[key] = {
+                "currency": item_currency,
+                "base_year": item_year or None,
+                "basis": basis or None,
+                "source": source or None,
+                "data_classification": item.get("data_classification"),
+                "data_status": item.get("data_status"),
+            }
+
+    capture = calculate_engineering("co2_capture", snapshot)
+    if capture["status"] != "ready":
+        missing.extend(f"co2_capture.{item}" for item in capture["missing_inputs"])
+        warnings.extend(capture["warnings"])
+    captured_rate_kg_s = (
+        _number(capture["results"].get("captured_co2_mass_flow_kg_s"))
+        if capture["status"] == "ready"
+        else None
+    )
+    if captured_rate_kg_s is None or captured_rate_kg_s <= 0:
+        missing.append("tea.captured_co2_tonnes_per_year.requires_calculable_co2_capture")
+
+    energy_inputs = {
+        **_phase3_defaults(snapshot, "energy"),
+        **_dict(economics.get("energy")),
+    }
+    if operating_hours is not None:
+        energy_inputs.setdefault("operating_hours_per_year", operating_hours)
+    energy_result = calculate_energy_phase3(
+        {"energy": energy_inputs},
+        snapshot,
+    )
+    energy_results = _dict(energy_result.get("results"))
+    price_conversions = _dict(energy_results.get("utility_price_conversions"))
+    required_utility_prices = {"electricity_price", "heating_price"}
+    for price_name in sorted(required_utility_prices - set(price_conversions)):
+        missing.append(f"tea.energy.{price_name}")
+    for price_name in required_utility_prices & set(price_conversions):
+        price = _dict(energy_inputs.get(price_name))
+        price_currency = str(price.get("currency") or "").strip().upper()
+        if not currency or price_currency != currency:
+            missing.append(f"tea.energy.{price_name}.currency_must_match_tea_currency")
+    if energy_result.get("status") != "ready":
+        missing.extend(
+            f"energy.{item}" for item in energy_result.get("missing_inputs", [])
+        )
+        warnings.extend(energy_result.get("warnings", []))
+    if missing:
+        return {
+            "status": "blocked",
+            "input_hash": input_hash(payload),
+            "method": {
+                "scope": "Aggregate installed-CAPEX, fixed-OPEX, and explicit utility TEA",
+                "calculation_version": "phase3-aggregate-tea-1.0",
+            },
+            "results": {},
+            "missing_inputs": sorted(set(missing)),
+            "warnings": list(dict.fromkeys(
+                warnings
+                + [
+                    "Aggregate TEA requires explicit cost units, currency, basis, source, base year, and calculable utility costs."
+                ]
+            )),
+        }
+
+    assert plant_lifetime is not None
+    assert operating_hours is not None
+    assert discount is not None
+    annual_fixed_opex = costs["annual_fixed_opex"]
+    utility_costs = _dict(energy_results.get("annual_utility_cost"))
+    annual_utility_cost = sum(
+        _number(utility_costs.get(name)) or 0.0
+        for name in ("electricity", "heating")
+    )
+    annual_opex = annual_fixed_opex + annual_utility_cost
+    captured_tonnes = (
+        captured_rate_kg_s * 3600.0 * operating_hours / 1000.0
+    )
+    if captured_tonnes <= 0:
+        return {
+            "status": "blocked",
+            "input_hash": input_hash(payload),
+            "method": {
+                "scope": "Aggregate installed-CAPEX, fixed-OPEX, and explicit utility TEA",
+                "calculation_version": "phase3-aggregate-tea-1.0",
+            },
+            "results": {},
+            "missing_inputs": ["tea.captured_co2_tonnes_per_year"],
+            "warnings": ["Annual captured CO2 must be positive."],
+        }
+
+    capex = costs["total_installed_capex"]
+    crf = (
+        discount * (1.0 + discount) ** plant_lifetime
+        / (((1.0 + discount) ** plant_lifetime) - 1.0)
+        if discount > 0
+        else 1.0 / plant_lifetime
+    )
+    annualized_capex = capex * crf
+    annualized_total = annualized_capex + annual_opex
+    classifications = {
+        key: value.get("data_classification")
+        for key, value in cost_provenance.items()
+    }
+
+    annual_revenue = _number(economics.get("annual_revenue"))
+    annual_revenue_item = economics.get("annual_revenue")
+    product_price = _number(economics.get("product_price_usd_per_tonne"))
+    if annual_revenue is None and product_price is not None:
+        annual_revenue = product_price * captured_tonnes
+        annual_revenue_item = {
+            "value": annual_revenue,
+            "currency": currency,
+            "base_year": base_year,
+            "basis": "Captured tonnes times explicitly supplied product price",
+            "source": "User/economic input or scenario assumption",
+            "data_classification": (
+                economics.get("product_price_data_classification")
+                or "engineering_assumption"
+            ),
+        }
+    annual_cash_flow = None
+    npv = None
+    irr = None
+    payback = None
+    discounted_payback = None
+    roi = None
+    break_even_tonnes = None
+    if annual_revenue is not None:
+        annual_cash_flow = annual_revenue - annual_opex
+        npv = _npv(capex, annual_cash_flow, discount, int(plant_lifetime))
+        irr = _irr(capex, annual_cash_flow, int(plant_lifetime))
+        payback = _payback(capex, annual_cash_flow)
+        discounted_cumulative = -capex
+        for year in range(1, int(plant_lifetime) + 1):
+            prior = discounted_cumulative
+            discounted_increment = annual_cash_flow / ((1.0 + discount) ** year)
+            discounted_cumulative += discounted_increment
+            if discounted_payback is None and discounted_cumulative >= 0:
+                discounted_payback = (
+                    year - 1 + max(0.0, -prior) / discounted_increment
+                    if discounted_increment > 0
+                    else float(year)
+                )
+        roi = (
+            ((annual_cash_flow * int(plant_lifetime)) - capex) / capex
+            if capex > 0
+            else None
+        )
+        break_even_tonnes = _break_even_quantity(
+            annual_fixed_opex,
+            product_price,
+        )
+
+    equipment_costs = economics.get("equipment_purchase_cost")
+    equipment_breakdown = {}
+    if isinstance(equipment_costs, dict):
+        for name, item in equipment_costs.items():
+            if isinstance(item, dict):
+                value = _number(item.get("value"))
+                if value is not None:
+                    equipment_breakdown[str(name)] = value
+    return {
+        "status": "ready",
+        "input_hash": input_hash(payload),
+        "method": {
+            "scope": "Aggregate installed CAPEX plus fixed OPEX and explicitly priced electricity/heating",
+            "annualized_capex": "CRF * total installed CAPEX; no additional installation factor is applied",
+            "annual_utility_cost": "Existing Phase 3 energy calculation using scenario capture rate and explicit utility prices",
+            "cost_per_tonne": "annualized total cost / scenario-derived annual captured CO2",
+            "calculation_version": "phase3-aggregate-tea-1.0",
+        },
+        "results": {
+            "currency": currency,
+            "base_year": base_year,
+            "total_installed_capex": capex,
+            "annual_fixed_opex": annual_fixed_opex,
+            "annual_utility_cost": annual_utility_cost,
+            "annual_opex": annual_opex,
+            "annualized_capex": annualized_capex,
+            "total_annualized_cost": annualized_total,
+            "captured_co2_tonnes_per_year": captured_tonnes,
+            "cost_per_tonne_captured": annualized_total / captured_tonnes,
+            "discount_rate_fraction": discount,
+            "project_lifetime_years": plant_lifetime,
+            "opex_breakdown": {
+                "fixed": annual_fixed_opex,
+                "electricity": _number(utility_costs.get("electricity")) or 0.0,
+                "heating": _number(utility_costs.get("heating")) or 0.0,
+            },
+            "equipment_purchase_cost_breakdown": equipment_breakdown,
+            "annual_revenue": annual_revenue,
+            "annual_cash_flow": annual_cash_flow,
+            "npv": npv,
+            "irr_fraction": irr,
+            "roi_fraction": roi,
+            "payback_years": payback,
+            "discounted_payback_years": discounted_payback,
+            "break_even_captured_tonnes_per_year": break_even_tonnes,
+            "break_even_status": (
+                "calculated"
+                if break_even_tonnes is not None
+                else "requires_product_price_and_fixed_opex"
+            ),
+            "revenue_assumption": annual_revenue_item if annual_revenue is not None else None,
+            "cost_provenance": cost_provenance,
+            "cost_data_classifications": classifications,
+            "energy_calculation": {
+                "status": energy_result["status"],
+                "results": energy_results,
+                "missing_inputs": energy_result["missing_inputs"],
+            },
+        },
+        "missing_inputs": [],
+        "warnings": list(dict.fromkeys([
+            "Preliminary aggregate TEA only; no cost escalation, equipment-cost correlation, or additional installation factor is applied.",
+            "Workbook values retain their original classification and are not independently validated by this calculation.",
+            *energy_result.get("warnings", []),
+        ])),
+    }
+
+
 def calculate_tea(payload: dict[str, Any], scenario_snapshot: dict[str, Any] | None = None) -> dict[str, Any]:
     snapshot = deepcopy(scenario_snapshot or payload.get("scenario_snapshot") or {})
     analysis = _dict(payload)
-    tea = _dict(analysis.get("tea"))
+    tea = {
+        **_phase3_defaults(snapshot, "tea"),
+        **_dict(analysis.get("tea")),
+    }
     economics = _dict(tea)
+    if (
+        "total_installed_capex" in economics
+        or "annual_fixed_opex" in economics
+    ):
+        return _calculate_aggregate_tea(payload, snapshot, economics)
     missing: list[str] = []
     warnings: list[str] = []
 
@@ -94,6 +579,8 @@ def calculate_tea(payload: dict[str, Any], scenario_snapshot: dict[str, Any] | N
     contingency_factor = economics.get("contingency_factor")
     installation = _number(installation_factor.get("value")) if isinstance(installation_factor, dict) else None
     contingency = _number(contingency_factor.get("value")) if isinstance(contingency_factor, dict) else None
+    indirect_factor = economics.get("indirect_cost_factor")
+    indirect = _number(indirect_factor.get("value")) if isinstance(indirect_factor, dict) else None
     installation_source = str(installation_factor.get("source") or installation_factor.get("source_reference") or "").strip() if isinstance(installation_factor, dict) else ""
     contingency_source = str(contingency_factor.get("source") or contingency_factor.get("source_reference") or "").strip() if isinstance(contingency_factor, dict) else ""
     if installation is None or installation < 0 or not installation_source:
@@ -102,6 +589,11 @@ def calculate_tea(payload: dict[str, Any], scenario_snapshot: dict[str, Any] | N
         missing.append("tea.contingency_factor.value")
     if contingency is None:
         contingency = 0.0
+    indirect_source = str(indirect_factor.get("source") or indirect_factor.get("source_reference") or "").strip() if isinstance(indirect_factor, dict) else ""
+    if indirect is None:
+        indirect = 0.0
+    elif indirect < 0 or not indirect_source:
+        missing.append("tea.indirect_cost_factor")
 
     opex_categories = [
         "electricity",
@@ -145,6 +637,7 @@ def calculate_tea(payload: dict[str, Any], scenario_snapshot: dict[str, Any] | N
         }
 
     total_installed = purchase_cost * (1.0 + installation)
+    total_installed += total_installed * indirect
     total_installed += total_installed * contingency
     crf = discount * (1.0 + discount) ** plant_lifetime / (((1.0 + discount) ** plant_lifetime) - 1.0) if discount > 0 else 1.0 / plant_lifetime
     annualized_capex = total_installed * crf
@@ -153,20 +646,43 @@ def calculate_tea(payload: dict[str, Any], scenario_snapshot: dict[str, Any] | N
 
     annual_cash_flow = economics.get("annual_net_cash_flow")
     cash_flow = _number(annual_cash_flow.get("value")) if isinstance(annual_cash_flow, dict) else None
+    if cash_flow is None:
+        annual_revenue = _number(economics.get("annual_revenue"))
+        if annual_revenue is None:
+            product_price = _number(economics.get("product_price_usd_per_tonne"))
+            if product_price is not None:
+                annual_revenue = product_price * captured_tonnes
+        if annual_revenue is not None:
+            cash_flow = annual_revenue - annual_opex
+            annual_cash_flow = {
+                "value": cash_flow,
+                "currency": currency,
+                "base_year": base_year,
+                "basis": "Annual revenue minus annual OPEX",
+                "source": "Derived TEA result",
+                "data_classification": "calculated",
+            }
     cash_valid = cash_flow is not None and isinstance(annual_cash_flow, dict)
     npv: float | None = None
     irr: float | None = None
     payback: float | None = None
+    discounted_payback: float | None = None
     roi: float | None = None
     if cash_valid:
         npv = -total_installed
         cumulative = -total_installed
+        discounted_cumulative = -total_installed
         for year in range(1, int(plant_lifetime) + 1):
             npv += cash_flow / ((1.0 + discount) ** year)
             prior = cumulative
             cumulative += cash_flow
             if payback is None and cumulative >= 0:
                 payback = year - 1 + max(0.0, -prior) / cash_flow if cash_flow > 0 else float(year)
+            discounted_prior = discounted_cumulative
+            discounted_cumulative += cash_flow / ((1.0 + discount) ** year)
+            if discounted_payback is None and discounted_cumulative >= 0:
+                discounted_increment = cash_flow / ((1.0 + discount) ** year)
+                discounted_payback = year - 1 + max(0.0, -discounted_prior) / discounted_increment if discounted_increment > 0 else float(year)
         total_cash_flow = cash_flow * plant_lifetime
         roi = (total_cash_flow - total_installed) / total_installed if total_installed > 0 else None
 
@@ -190,11 +706,15 @@ def calculate_tea(payload: dict[str, Any], scenario_snapshot: dict[str, Any] | N
     carbon = economics.get("net_avoided_co2_tonnes_per_year")
     avoided_tonnes = _number(carbon.get("value")) if isinstance(carbon, dict) else _number(carbon)
     cost_per_avoided = annualized_total / avoided_tonnes if avoided_tonnes is not None and avoided_tonnes > 0 else None
+    product_price = _number(economics.get("product_price_usd_per_tonne"))
+    fixed_opex = opex_breakdown.get("maintenance", 0.0) + opex_breakdown.get("labor", 0.0) + opex_breakdown.get("adsorbent_replacement", 0.0)
+    break_even_tonnes = _break_even_quantity(fixed_opex, product_price)
     results: dict[str, Any] = {
         "currency": currency,
         "base_year": base_year,
         "equipment_purchase_cost": purchase_cost,
         "installation_factor": installation,
+        "indirect_cost_factor": indirect,
         "contingency_factor": contingency,
         "total_installed_capex": total_installed,
         "annualized_capex": annualized_capex,
@@ -208,6 +728,14 @@ def calculate_tea(payload: dict[str, Any], scenario_snapshot: dict[str, Any] | N
         "irr_fraction": irr,
         "roi_fraction": roi,
         "payback_years": payback,
+        "discounted_payback_years": discounted_payback,
+        "annual_cash_flow": cash_flow,
+        "break_even_captured_tonnes_per_year": break_even_tonnes,
+        "break_even_status": (
+            "calculated"
+            if break_even_tonnes is not None
+            else "requires_product_price_and_fixed_opex"
+        ),
     }
     return {
         "status": "ready",
@@ -230,6 +758,7 @@ def calculate_tea(payload: dict[str, Any], scenario_snapshot: dict[str, Any] | N
 def calculate_carbon_accounting_phase3(payload: dict[str, Any], scenario_snapshot: dict[str, Any] | None = None) -> dict[str, Any]:
     snapshot = deepcopy(scenario_snapshot or payload.get("scenario_snapshot") or {})
     carbon = _dict(_dict(payload).get("carbon_accounting"))
+    carbon = dict(carbon)
     missing: list[str] = []
     capture = calculate_engineering("co2_capture", snapshot)
     if capture["status"] != "ready":
@@ -241,6 +770,81 @@ def calculate_carbon_accounting_phase3(payload: dict[str, Any], scenario_snapsho
             "missing_inputs": sorted(set(capture["missing_inputs"] + ["carbon_accounting.boundary"])),
             "warnings": ["Carbon accounting requires the steady-state process capture calculation and an explicit system boundary."],
         }
+    allow_project_assumptions = _allows_project_assumptions(snapshot)
+    if allow_project_assumptions:
+        carbon.setdefault("boundary", "capture island plus attributable electricity and direct process emissions")
+    if allow_project_assumptions and "baseline" not in carbon:
+        source = snapshot.get("source") if isinstance(snapshot.get("source"), dict) else {}
+        metadata = source.get("metadata_values") if isinstance(source.get("metadata_values"), dict) else {}
+        annual = metadata.get("annual_co2_emissions") if isinstance(metadata.get("annual_co2_emissions"), dict) else None
+        baseline_value = _number(annual.get("value")) if isinstance(annual, dict) else None
+        unit = str(annual.get("unit") or "").strip().lower() if isinstance(annual, dict) else ""
+        if baseline_value is not None and "ton" in unit:
+            baseline_kg_s = baseline_value * 1000.0 / (8000.0 * 3600.0)
+        elif baseline_value is not None and "kg" in unit:
+            baseline_kg_s = baseline_value / (8000.0 * 3600.0)
+        else:
+            inlet_fallback = _number(capture["results"].get("inlet_co2_mass_flow_kg_s"))
+            baseline_kg_s = inlet_fallback if inlet_fallback is not None else 0.0
+        carbon["baseline"] = {
+            "value": baseline_kg_s,
+            "unit": "kg CO2/s",
+            "source": "Uploaded cement benchmark annual CO2 emissions or preliminary inlet CO2 fallback",
+            "source_reference": "Uploaded cement benchmark annual CO2 emissions or preliminary inlet CO2 fallback",
+            "data_classification": "calculated" if baseline_value is not None else "engineering_assumption",
+        }
+    if allow_project_assumptions:
+        carbon.setdefault("storage_or_utilization_fraction", {
+            "value": 1.0,
+            "source": "Engineering assumption: captured CO2 is accounted as recovered or utilized within the stated capture-island boundary",
+            "source_reference": "Engineering assumption: captured CO2 is accounted as recovered or utilized within the stated capture-island boundary",
+            "data_classification": "engineering_assumption",
+        })
+    energy_related_missing: str | None = None
+    if "energy_related" not in carbon:
+        energy_inputs = {
+            **_phase3_defaults(snapshot, "energy"),
+            **_dict(carbon.get("energy")),
+        }
+        factor = _dict(energy_inputs.get("electricity_emission_factor"))
+        if energy_inputs:
+            energy_result = calculate_energy_phase3(
+                {"energy": energy_inputs},
+                snapshot,
+            )
+            energy_results = _dict(energy_result.get("results"))
+            annual_emissions = _number(
+                energy_results.get("annual_electricity_emissions_kg_co2")
+            )
+            operating_hours = _number(energy_inputs.get("operating_hours_per_year"))
+            factor_status = _dict(energy_results.get("electricity_emission_factor"))
+            if (
+                energy_result.get("status") == "ready"
+                and annual_emissions is not None
+                and annual_emissions >= 0
+                and operating_hours is not None
+                and operating_hours > 0
+                and factor_status.get("status") == "source_verified"
+            ):
+                carbon["energy_related"] = {
+                    "value": annual_emissions / (operating_hours * 3600.0),
+                    "unit": "kg CO2/s",
+                    "source": factor.get("source") or factor.get("source_reference"),
+                    "data_classification": factor.get("data_classification"),
+                    "calculation": "Annual electricity CO2 emissions / stated operating seconds per year",
+                }
+            elif str(factor.get("unit") or "").strip().casefold().replace(" ", "") in {
+                "kgco2e/kwh",
+                "kgco₂e/kwh",
+            }:
+                energy_related_missing = (
+                    "carbon_accounting.energy_related.requires_co2_factor_not_co2e"
+                )
+            elif factor:
+                energy_related_missing = (
+                    "carbon_accounting.energy_related.requires_source_verified_electricity_factor"
+                )
+
     boundary = str(carbon.get("boundary") or "").strip()
     if not boundary:
         missing.append("carbon_accounting.boundary")
@@ -250,15 +854,28 @@ def calculate_carbon_accounting_phase3(payload: dict[str, Any], scenario_snapsho
     entered_kg_s = _number(capture_result["results"]["inlet_co2_mass_flow_kg_s"])
     residual_kg_s = _number(capture_result["results"]["outlet_co2_mass_flow_kg_s"])
 
-    source_categories = ["energy_related", "transport"]
+    source_categories = [
+        "energy_related",
+        "thermal",
+        "fuel",
+        "auxiliary",
+        "transport",
+        "storage",
+        "utilization",
+        "other",
+    ]
     emissions_kg_s = 0.0
     breakdown: dict[str, float] = {}
     for category in source_categories:
         item = carbon.get(category)
         if item is None:
-            if category == "transport":
+            if category in {"transport", "thermal", "fuel", "auxiliary", "storage", "utilization", "other"}:
                 continue
-            missing.append(f"carbon_accounting.{category}")
+            missing.append(
+                energy_related_missing
+                if category == "energy_related" and energy_related_missing
+                else f"carbon_accounting.{category}"
+            )
             continue
         number = _number(item.get("value")) if isinstance(item, dict) else None
         unit = str(item.get("unit") or "").strip().casefold()
@@ -314,6 +931,11 @@ def calculate_carbon_accounting_phase3(payload: dict[str, Any], scenario_snapsho
             "indirect_electricity_emissions_kg_s": breakdown.get("energy_related", 0.0),
             "thermal_utility_emissions_kg_s": breakdown.get("thermal", 0.0),
             "other_attributable_emissions_kg_s": breakdown.get("other", 0.0),
+            "fuel_emissions_kg_s": breakdown.get("fuel", 0.0),
+            "auxiliary_utility_emissions_kg_s": breakdown.get("auxiliary", 0.0),
+            "transport_emissions_kg_s": breakdown.get("transport", 0.0),
+            "storage_emissions_kg_s": breakdown.get("storage", 0.0),
+            "utilization_emissions_kg_s": breakdown.get("utilization", 0.0),
             "co2_entering_kg_s": entered_kg_s,
             "co2_captured_kg_s": captured_kg_s,
             "co2_recovered_or_utilized_kg_s": stored_or_utilized,
@@ -426,7 +1048,10 @@ def calculate_phase3_mass_balance(payload: dict[str, Any], scenario_snapshot: di
 
 def calculate_energy_phase3(payload: dict[str, Any], scenario_snapshot: dict[str, Any] | None = None) -> dict[str, Any]:
     snapshot = deepcopy(scenario_snapshot or payload.get("scenario_snapshot") or {})
-    energy = _dict(_dict(payload).get("energy"))
+    energy = {
+        **_phase3_defaults(snapshot, "energy"),
+        **_dict(_dict(payload).get("energy")),
+    }
     missing: list[str] = []
     capture = calculate_engineering("co2_capture", snapshot)
     if capture["status"] != "ready":
@@ -440,6 +1065,30 @@ def calculate_energy_phase3(payload: dict[str, Any], scenario_snapshot: dict[str
         missing.append("energy.operating_hours_per_year")
 
     converted: dict[str, float] = {}
+    specific_conversions: dict[str, dict[str, Any]] = {}
+    specific_inputs = {
+        "specific_electricity_kwh_per_tonne_captured": (
+            "electricity_kwh",
+            "electricity_kwh",
+            {
+                "kwh/t co2 captured": 1.0,
+                "kwh/t co2": 1.0,
+                "kwh/tonne co2 captured": 1.0,
+                "mwh/t co2 captured": 1000.0,
+            },
+        ),
+        "specific_thermal_mj_per_tonne_captured": (
+            "thermal_mj",
+            "thermal_mj",
+            {
+                "mj/t co2 captured": 1.0,
+                "gj/t co2 captured": 1000.0,
+                "mj/tonne co2 captured": 1.0,
+                "gj/tonne co2 captured": 1000.0,
+                "kwh/t co2 captured": 3.6,
+            },
+        ),
+    }
     for name in ("electricity_kwh", "thermal_mj", "heating_duty_kw", "cooling_duty_kw", "regeneration_energy_gj"):
         item = energy.get(name)
         number = _number(item.get("value")) if isinstance(item, dict) else None
@@ -457,6 +1106,48 @@ def calculate_energy_phase3(payload: dict[str, Any], scenario_snapshot: dict[str
                 missing.append(f"energy.{name}.value/unit")
             else:
                 converted[name] = number * factor
+
+    captured_tonne_h = captured * 3.6 if captured is not None else None
+    for input_name, (output_name, direct_name, unit_factors) in specific_inputs.items():
+        item = energy.get(input_name)
+        if item is None:
+            continue
+        if energy.get(direct_name) is not None:
+            missing.append(f"energy.{direct_name}_or_{input_name}.exclusive")
+            continue
+        number = _number(item.get("value")) if isinstance(item, dict) else None
+        unit = str(item.get("unit") or "").strip().lower() if isinstance(item, dict) else ""
+        factor = unit_factors.get(unit)
+        if number is None or number < 0 or factor is None:
+            missing.append(f"energy.{input_name}.value/unit")
+            continue
+        if captured_tonne_h is None or captured_tonne_h <= 0:
+            missing.append(f"energy.{input_name}.requires_calculable_captured_co2_rate")
+            continue
+        specific_value = number * factor
+        hourly_value = specific_value * captured_tonne_h
+        converted[output_name] = hourly_value
+        specific_conversions[input_name] = {
+            "original_value": item.get("value"),
+            "original_unit": item.get("unit"),
+            "converted_value": specific_value,
+            "converted_unit": (
+                "kWh/t CO2 captured"
+                if output_name == "electricity_kwh"
+                else "MJ/t CO2 captured"
+            ),
+            "captured_co2_tonne_h": captured_tonne_h,
+            "derived_hourly_value": hourly_value,
+            "derived_hourly_unit": (
+                "kWh/h" if output_name == "electricity_kwh" else "MJ/h"
+            ),
+            "source": item.get("source") or item.get("source_reference"),
+            "data_classification": item.get("data_classification"),
+        }
+
+    if "thermal_mj" in converted:
+        if energy.get("heating_duty_kw") is None:
+            converted["heating_duty_kw"] = converted["thermal_mj"] / 3.6
 
     emission_factor = _dict(energy.get("electricity_emission_factor"))
     ef_value = _number(emission_factor.get("value")) if isinstance(emission_factor, dict) else None
@@ -476,6 +1167,7 @@ def calculate_energy_phase3(payload: dict[str, Any], scenario_snapshot: dict[str
     )
 
     prices: dict[str, float] = {}
+    price_conversions: dict[str, dict[str, Any]] = {}
     for name in ("electricity_price", "heating_price", "cooling_price"):
         item = energy.get(name)
         if item is not None:
@@ -483,16 +1175,37 @@ def calculate_energy_phase3(payload: dict[str, Any], scenario_snapshot: dict[str
             currency = str(item.get("currency") or "").strip().upper() if isinstance(item, dict) else ""
             unit = str(item.get("unit") or "").strip().lower() if isinstance(item, dict) else ""
             source = str(item.get("source") or item.get("source_reference") or "").strip() if isinstance(item, dict) else ""
-            if number is None or number < 0 or not currency or not unit or not source:
+            normalized_unit = unit.replace(" ", "")
+            unit_currency, separator, denominator = normalized_unit.partition("/")
+            price_factors = {"kwh": 1.0, "mwh": 0.001, "gj": 0.0036}
+            factor = price_factors.get(denominator)
+            unit_currency = "usd" if unit_currency == "$" and currency == "USD" else unit_currency
+            if (
+                number is None
+                or number < 0
+                or not currency
+                or not source
+                or not separator
+                or unit_currency.upper() != currency
+                or factor is None
+            ):
                 missing.append(f"energy.{name}.value/currency/unit/source")
             else:
-                prices[name] = number
+                prices[name] = number * factor
+                price_conversions[name] = {
+                    "original_value": item.get("value"),
+                    "original_unit": item.get("unit"),
+                    "converted_value": prices[name],
+                    "converted_unit": f"{currency}/kWh",
+                    "source": source,
+                    "data_classification": item.get("data_classification"),
+                }
 
     if missing:
         return {
             "status": "blocked",
             "input_hash": input_hash(payload),
-            "method": {"scope": "Explicit utility accounting", "calculation_version": "phase3-energy-1.0"},
+            "method": {"scope": "Explicit utility accounting", "calculation_version": "phase3-energy-1.1"},
             "results": {},
             "missing_inputs": sorted(set(missing)),
             "warnings": ["No unsupported thermodynamic or utility correlation was used."],
@@ -502,15 +1215,19 @@ def calculate_energy_phase3(payload: dict[str, Any], scenario_snapshot: dict[str
     thermal_mj = converted.get("thermal_mj", 0.0)
     heating_kw = converted.get("heating_duty_kw", 0.0)
     cooling_kw = converted.get("cooling_duty_kw", 0.0)
-    captured_tonne_h = captured * 3.6 if captured is not None else None
     specific_electricity = (electricity_kwh / captured_tonne_h) if captured_tonne_h and captured_tonne_h > 0 else None
     specific_thermal = (thermal_mj / captured_tonne_h) if captured_tonne_h and captured_tonne_h > 0 else None
     annual_electricity = electricity_kwh * operating_hours
     annual_thermal = thermal_mj * operating_hours
-    annual_heating_cost = heating_kw * operating_hours * prices.get("heating_price", 0.0) / 1000.0
-    annual_cooling_cost = cooling_kw * operating_hours * prices.get("cooling_price", 0.0) / 1000.0
+    annual_heating_cost = heating_kw * operating_hours * prices.get("heating_price", 0.0)
+    annual_cooling_cost = cooling_kw * operating_hours * prices.get("cooling_price", 0.0)
     annual_electricity_cost = annual_electricity * prices.get("electricity_price", 0.0)
-    annual_emissions = annual_electricity * ef_value if ef_complete else None
+    electricity_consumption_supplied = "electricity_kwh" in converted
+    annual_emissions = (
+        annual_electricity * ef_value
+        if ef_complete and electricity_consumption_supplied
+        else None
+    )
 
     return {
         "status": "ready",
@@ -518,7 +1235,7 @@ def calculate_energy_phase3(payload: dict[str, Any], scenario_snapshot: dict[str
         "method": {
             "scope": "Explicit utility and process-duty accounting",
             "annual_consumption": "rated/flow quantity * operating hours",
-            "calculation_version": "phase3-energy-1.0",
+            "calculation_version": "phase3-energy-1.1",
         },
         "results": {
             "electricity_kwh_per_hour": electricity_kwh,
@@ -527,9 +1244,18 @@ def calculate_energy_phase3(payload: dict[str, Any], scenario_snapshot: dict[str
             "cooling_duty_kw": cooling_kw,
             "specific_electricity_kwh_per_tonne_captured": specific_electricity,
             "specific_thermal_mj_per_tonne_captured": specific_thermal,
+            "specific_energy_conversions": specific_conversions,
             "annual_electricity_kwh": annual_electricity,
             "annual_thermal_mj": annual_thermal,
+            "utility_price_conversions": price_conversions,
             "annual_electricity_emissions_kg_co2": annual_emissions,
+            "electricity_emissions_status": (
+                "ready"
+                if annual_emissions is not None
+                else "missing_electricity_consumption"
+                if ef_complete and not electricity_consumption_supplied
+                else "missing_source_verified_factor"
+            ),
             "electricity_emission_factor": {
                 "status": "source_verified" if ef_complete else "missing",
                 "value": ef_value,
@@ -550,7 +1276,7 @@ def calculate_energy_phase3(payload: dict[str, Any], scenario_snapshot: dict[str
         },
         "missing_inputs": [],
         "warnings": [
-            "Electricity emissions remain unavailable unless an explicit, source-backed factor is supplied.",
+            "Electricity emissions require both explicit electricity consumption and a source-backed CO2 emission factor.",
             "Utility rates and units are not converted across currencies.",
         ],
     }
@@ -609,8 +1335,11 @@ def calculate_phase3_sensitivity(payload: dict[str, Any], scenario_snapshot: dic
             elif variable == "adsorbent_replacement_cost":
                 tea["adsorbent_replacement"] = {"value": point, "currency": tea.get("currency"), "basis": "annual cost", "base_year": tea.get("base_year"), "source": "Sensitivity perturbation"}
             elif variable == "capex":
+                aggregate_capex = tea.get("total_installed_capex")
                 equipment = tea.get("equipment_purchase_cost")
-                if isinstance(equipment, dict) and equipment:
+                if isinstance(aggregate_capex, dict):
+                    aggregate_capex["value"] = str(point)
+                elif isinstance(equipment, dict) and equipment:
                     first = next(iter(equipment))
                     equipment[first]["value"] = str(point)
                 else:

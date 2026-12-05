@@ -8,8 +8,11 @@ import {
   uploadDataset,
   type Dataset,
   type DatasetPreview,
+  type DatasetWorksheetPreview,
+  type EngineeringDataInterpretation,
   type Project,
 } from "./api";
+import EngineeringWorkbookImport from "./EngineeringWorkbookImport";
 import ScientificDataPipeline from "./ScientificDataPipeline";
 
 const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
@@ -25,6 +28,221 @@ interface DatasetExplorerProps {
 function formatBytes(bytes: number): string {
   if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function moduleForWorksheet(sheetName: string): string | null {
+  const normalized = sheetName.toLowerCase().replace(/[_&-]+/g, " ");
+  if (/plant|flue gas/.test(normalized)) return "Plant & Flue Gas";
+  if (/technology|adsorbent|sorbent|material/.test(normalized)) return "Technology & Adsorbent";
+  if (/energy|heat balance|utility/.test(normalized)) return "Energy Analysis";
+  if (/equipment/.test(normalized)) return "Equipment Design";
+  if (/economic|financial|tea/.test(normalized)) return "Economic Analysis";
+  if (/environment|emission|carbon/.test(normalized)) return "Environmental Analysis";
+  if (/scenario|comparison/.test(normalized)) return "Scenario Comparison";
+  return null;
+}
+
+function worksheetPreviews(preview: DatasetPreview): DatasetWorksheetPreview[] {
+  if (preview.worksheets?.length) return preview.worksheets;
+  return [{
+    sheet_name: preview.sheet_name ?? "CSV data",
+    row_count: preview.row_count,
+    column_count: preview.column_count,
+    duplicate_row_count: preview.duplicate_row_count,
+    columns: preview.columns,
+    preview_rows: preview.preview_rows,
+    warnings: preview.warnings,
+  }];
+}
+
+function displayEngineeringValue(value: unknown): string {
+  if (value === null || value === undefined || value === "") return "Unavailable";
+  if (typeof value === "object") return JSON.stringify(value);
+  return String(value);
+}
+
+function EngineeringDataSummary({
+  interpretation,
+  filename,
+  uploadedAt,
+}: {
+  interpretation: EngineeringDataInterpretation;
+  filename: string;
+  uploadedAt: string;
+}) {
+  const mapped = interpretation.parameters.filter((field) => field.status === "mapped");
+  const attention = interpretation.parameters.filter(
+    (field) => field.status === "ambiguous" || field.status === "missing",
+  );
+  const unmapped = interpretation.parameters.filter((field) => field.status === "unmapped");
+
+  return (
+    <section className="engineering-data-summary surface-card" aria-labelledby="engineering-data-summary-title">
+      <div className="section-kicker">AUTOMATIC ENGINEERING DATA INTAKE</div>
+      <h3 id="engineering-data-summary-title">Detected project data</h3>
+      <p>
+        <strong>{filename}</strong> · uploaded {new Date(uploadedAt).toLocaleString()} ·{" "}
+        SHA-256 <code>{interpretation.content_sha256}</code>
+      </p>
+      {interpretation.status === "failed" ? (
+        <div className="project-error" role="alert">
+          Automatic interpretation failed. The original file is preserved and its structural
+          preview remains available.
+        </div>
+      ) : (
+        <p>
+          Values are stored with their original cells and units. Normalized values appear only
+          where the unit and basis were explicit and supported; benchmark and research values
+          are not silently promoted to plant operating data.
+        </p>
+      )}
+      <div className="dataset-preview__metrics">
+        <div><span>Worksheets discovered</span><strong>{interpretation.worksheet_names.length}</strong></div>
+        <div><span>Mapped fields</span><strong>{mapped.length}</strong></div>
+        <div><span>Needs attention</span><strong>{attention.length}</strong></div>
+        <div><span>Unmapped fields</span><strong>{interpretation.unmapped_count}</strong></div>
+      </div>
+      {interpretation.missing_required_inputs.length > 0 && (
+        <div className="engineering-data-missing" role="note">
+          <strong>Inputs unavailable for downstream calculations</strong>
+          <ul>
+            {interpretation.missing_required_inputs.map((field) => <li key={field}>{field}</li>)}
+          </ul>
+        </div>
+      )}
+      {interpretation.stream_candidates.length > 0 && (
+        <div className="engineering-stream-candidates">
+          <h4>Detected stream candidates</h4>
+          {interpretation.stream_candidates.map((candidate) => (
+            <article className="engineering-stream-candidate" key={`${candidate.worksheet}-${candidate.name}`}>
+              <div>
+                <strong>{candidate.name}</strong>
+                <span>
+                  {candidate.industry ?? "Industry unavailable"} · {candidate.composition_basis} basis ·{" "}
+                  {candidate.classification}
+                </span>
+                {candidate.project_record_id && (
+                  <small>
+                    {candidate.project_record_created
+                      ? "Saved as a project gas-stream record."
+                      : "Matching project gas-stream record already exists."}
+                  </small>
+                )}
+              </div>
+              <span className={`workbook-import-status workbook-import-status--${candidate.status === "ready_for_project_record" || candidate.status === "existing_project_record" ? "mapped" : "unmapped"}`}>
+                {candidate.project_record_created
+                  ? "Saved"
+                  : candidate.status === "existing_project_record"
+                    ? "Already saved"
+                    : candidate.status === "ready_for_project_record"
+                      ? "Ready to save"
+                      : "Review required"}
+              </span>
+              <p>
+                {candidate.components.length} component value(s);{" "}
+                {candidate.flow.length > 0 ? `${candidate.flow.length} flow value(s)` : "no flow value"}.
+                {candidate.absolute_closure_residual !== null
+                  ? ` Absolute composition closure residual: ${candidate.absolute_closure_residual.toPrecision(4)}.`
+                  : " Composition closure is unavailable."}
+              </p>
+              {candidate.reasons.length > 0 && (
+                <ul>{candidate.reasons.map((reason) => <li key={reason}>{reason}</li>)}</ul>
+              )}
+            </article>
+          ))}
+        </div>
+      )}
+      {interpretation.warnings.map((warning) => (
+        <p className="dataset-warning" key={warning}>{warning}</p>
+      ))}
+      <details className="engineering-data-worksheets">
+        <summary>Worksheets, detected tables, and exclusions</summary>
+        <ul>
+          {interpretation.worksheets.map((worksheet) => (
+            <li key={worksheet.sheet_name}>
+              <strong>{worksheet.sheet_name}</strong> — {worksheet.role};{" "}
+              {worksheet.table_count} detected table(s), {worksheet.parameter_count} field(s)
+              {worksheet.excluded ? "; excluded from plant inputs" : ""}
+              {worksheet.header_rows.length > 0 && `; header row(s) ${worksheet.header_rows.join(", ")}`}
+              {worksheet.merged_ranges.length > 0 && `; merged cells: ${worksheet.merged_ranges.join(", ")}`}
+              {worksheet.warnings.length > 0 && `; ${worksheet.warnings.join(" ")}`}
+            </li>
+          ))}
+        </ul>
+        {interpretation.excluded_research_row_count > 0 && (
+          <p>
+            {interpretation.excluded_research_row_count} research/validation rows were retained
+            in the original file but excluded from engineering inputs.
+          </p>
+        )}
+      </details>
+      <details className="engineering-data-parameters" open>
+        <summary>
+          Mapped and reviewable parameter provenance ({interpretation.parameters.length})
+        </summary>
+        <div className="workbook-import-table-wrap">
+          <table className="workbook-import-table">
+            <thead>
+              <tr>
+                <th>Parameter</th>
+                <th>Reported value / unit</th>
+                <th>Normalized</th>
+                <th>Status / classification</th>
+                <th>Source cell</th>
+              </tr>
+            </thead>
+            <tbody>
+              {interpretation.parameters.filter((field) => field.status !== "unmapped").map((field, index) => (
+                <tr key={`${field.source.worksheet}-${field.source.cell}-${field.parameter ?? "unmapped"}-${index}`}>
+                  <td>
+                    <strong>{field.parameter ?? field.label}</strong>
+                    {field.parameter && field.label !== field.parameter && <small>{field.label}</small>}
+                  </td>
+                  <td>
+                    {displayEngineeringValue(field.raw_value)}
+                    {field.unit && <small>{field.unit}</small>}
+                  </td>
+                  <td>
+                    {field.normalized_value === null
+                      ? "Unavailable"
+                      : `${field.normalized_value} ${field.normalized_unit ?? ""}`}
+                    {field.alternatives.length > 0 && (
+                      <small>{field.alternatives.map((item) => `${item.value} (${item.basis})`).join("; ")}</small>
+                    )}
+                  </td>
+                  <td>
+                    <span className={`workbook-import-status workbook-import-status--${field.status === "mapped" ? "mapped" : "invalid"}`}>
+                      {field.status}
+                    </span>
+                    <small>{field.classification} · confidence {(field.confidence * 100).toFixed(0)}%</small>
+                    {field.issue && <small>{field.issue}</small>}
+                    {field.assumptions.map((assumption) => <small key={assumption}>Assumption: {assumption}</small>)}
+                  </td>
+                  <td>
+                    <small>{field.source.worksheet}!{field.source.cell}</small>
+                    {field.source_reference && <small>Reference: {field.source_reference}</small>}
+                    {field.basis && <small>Basis/context: {field.basis}</small>}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </details>
+      {unmapped.length > 0 && (
+        <details className="engineering-data-unmapped">
+          <summary>Unmapped source fields ({unmapped.length})</summary>
+          <ul>
+            {unmapped.map((field, index) => (
+              <li key={`${field.source.worksheet}-${field.source.cell}-${index}`}>
+                {field.label}: {displayEngineeringValue(field.raw_value)} — {field.source.worksheet}!{field.source.cell}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </section>
+  );
 }
 
 export default function DatasetExplorer({
@@ -193,14 +411,16 @@ export default function DatasetExplorer({
 
   const selectedProject = projects.find((project) => project.id === selectedProjectId);
   const selectedDataset = datasets.find((dataset) => dataset.id === previewDatasetId) ?? null;
+  const sheets = preview ? worksheetPreviews(preview) : [];
+  const readSheetCount = sheets.filter((sheet) => sheet.column_count > 0).length;
 
   return (
     <section className="dataset-explorer" aria-busy={loading || uploading}>
       <div className="dataset-notice" role="note">
-        <strong>Structural inspection only.</strong>
+        <strong>Automatic intake preserves the original upload.</strong>
         <span>
-          Uploads are preserved unchanged. Column types and file structure are not
-          scientific verification, cleaning, unit conversion, or model results.
+          CARBONWISE discovers supported engineering fields and records provenance. Extraction is
+          not independent scientific verification, and missing or ambiguous values are not filled.
         </span>
       </div>
 
@@ -208,7 +428,7 @@ export default function DatasetExplorer({
         <div className="dataset-toolbar__copy">
           <div className="section-kicker">PROJECT DATA</div>
           <h2>Project datasets</h2>
-          <p>Inspect project-owned CSV and Excel files without changing their contents.</p>
+          <p>Upload a CSV or Excel workbook once to discover project data and source provenance.</p>
         </div>
         <div className="dataset-toolbar__controls">
           <label className="dataset-project-select">
@@ -334,7 +554,7 @@ export default function DatasetExplorer({
             <div className="dataset-list-heading">
               <div>
                 <div className="section-kicker">STRUCTURE PREVIEW</div>
-                <h3>{preview?.sheet_name ? `${preview.sheet_name} worksheet` : "Dataset preview"}</h3>
+                <h3>{preview ? `${sheets.length} worksheet${sheets.length === 1 ? "" : "s"} read` : "Dataset preview"}</h3>
               </div>
               {preview && <span className="dataset-count">{preview.row_count.toLocaleString()} ROWS</span>}
             </div>
@@ -352,61 +572,99 @@ export default function DatasetExplorer({
             ) : preview ? (
               <div className="dataset-preview">
                 <div className="dataset-preview__metrics">
-                  <div><span>Columns</span><strong>{preview.column_count}</strong></div>
-                  <div><span>Duplicate rows</span><strong>{preview.duplicate_row_count.toLocaleString()}</strong></div>
-                  <div><span>Sampled rows</span><strong>{preview.preview_rows.length}</strong></div>
+                  <div><span>Worksheets read</span><strong>{readSheetCount} / {sheets.length}</strong></div>
+                  <div><span>Rows across workbook</span><strong>{preview.row_count.toLocaleString()}</strong></div>
+                  <div><span>Columns across workbook</span><strong>{preview.column_count}</strong></div>
                 </div>
-                {preview.warnings.map((warning) => (
-                  <p className="dataset-warning" key={warning}>{warning}</p>
-                ))}
-                <div className="dataset-column-list">
-                  <h4>Column structure</h4>
-                  {preview.columns.map((column, index) => (
-                    <div className="dataset-column-row" key={`${index}-${column.name}`}>
-                      <span className="dataset-column-row__index">{String(index + 1).padStart(2, "0")}</span>
-                      <strong title={column.name}>{column.name || "(blank header)"}</strong>
-                      <span>{column.detected_type}</span>
-                      <small>{column.missing_count.toLocaleString()} missing</small>
+                {sheets.map((sheet) => (
+                  <section className="dataset-worksheet" key={sheet.sheet_name}>
+                    <div className="dataset-list-heading">
+                      <div>
+                        <h4>{sheet.sheet_name}</h4>
+                        <small>
+                          {moduleForWorksheet(sheet.sheet_name) ?? "Module not confidently identified"}
+                        </small>
+                      </div>
+                      <span className="dataset-count">
+                        {sheet.row_count.toLocaleString()} ROWS · {sheet.column_count} COLUMNS
+                      </span>
                     </div>
-                  ))}
-                </div>
-                {preview.preview_rows.length > 0 && (
-                  <div className="dataset-sample">
-                    <h4>Sample rows</h4>
-                    <div className="dataset-table-wrap">
-                      <table>
-                        <thead>
-                          <tr>
-                            {preview.columns.map((column, index) => (
-                              <th key={`${index}-${column.name}`}>{column.name || "(blank)"}</th>
-                            ))}
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {preview.preview_rows.map((row, rowIndex) => (
-                            <tr key={rowIndex}>
-                              {row.map((value, columnIndex) => (
-                                <td key={columnIndex}>{value === null || value === "" ? "—" : String(value)}</td>
+                    {sheet.warnings.map((warning) => (
+                      <p className="dataset-warning" key={warning}>{warning}</p>
+                    ))}
+                    <div className="dataset-column-list">
+                      <h5>Column structure</h5>
+                      {sheet.columns.map((column, index) => (
+                        <div className="dataset-column-row" key={`${index}-${column.name}`}>
+                          <span className="dataset-column-row__index">{String(index + 1).padStart(2, "0")}</span>
+                          <strong title={column.name}>{column.name || "(blank header)"}</strong>
+                          <span>{column.detected_type}</span>
+                          <small>{column.missing_count.toLocaleString()} missing</small>
+                        </div>
+                      ))}
+                    </div>
+                    {sheet.preview_rows.length > 0 && (
+                      <div className="dataset-sample">
+                        <h5>Sample rows</h5>
+                        <div className="dataset-table-wrap">
+                          <table>
+                            <thead>
+                              <tr>
+                                {sheet.columns.map((column, index) => (
+                                  <th key={`${index}-${column.name}`}>{column.name || "(blank)"}</th>
+                                ))}
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {sheet.preview_rows.map((row, rowIndex) => (
+                                <tr key={rowIndex}>
+                                  {row.map((value, columnIndex) => (
+                                    <td key={columnIndex}>{value === null || value === "" ? "—" : String(value)}</td>
+                                  ))}
+                                </tr>
                               ))}
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  </div>
-                )}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    )}
+                  </section>
+                ))}
               </div>
             ) : null}
             </div>
           </div>
-          {selectedProjectId && selectedDataset && preview && !previewLoading && (
-            <ScientificDataPipeline
-              key={selectedDataset.id}
-              projectId={selectedProjectId}
-              dataset={selectedDataset}
-              preview={preview}
-              onUnsavedChangesChange={reportPipelineUnsavedChanges}
+          {preview?.engineering_interpretation && selectedDataset && (
+            <EngineeringDataSummary
+              interpretation={preview.engineering_interpretation}
+              filename={selectedDataset.original_filename}
+              uploadedAt={selectedDataset.uploaded_at}
             />
+          )}
+          {selectedDataset && !preview?.engineering_interpretation && !previewLoading && (
+            <p className="dataset-warning">
+              This upload predates automatic engineering interpretation. Its original file and
+              structural preview are preserved.
+            </p>
+          )}
+          {selectedProjectId && selectedDataset && preview && !previewLoading && (
+            <details className="dataset-advanced-settings">
+              <summary>Advanced Settings</summary>
+              {selectedDataset.file_format === "xlsx" && (
+                <EngineeringWorkbookImport
+                  key={`engineering-import:${selectedDataset.id}`}
+                  projectId={selectedProjectId}
+                  dataset={selectedDataset}
+                />
+              )}
+              <ScientificDataPipeline
+                key={selectedDataset.id}
+                projectId={selectedProjectId}
+                dataset={selectedDataset}
+                preview={preview}
+                onUnsavedChangesChange={reportPipelineUnsavedChanges}
+              />
+            </details>
           )}
         </>
       )}

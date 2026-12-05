@@ -1,0 +1,40 @@
+{
+  "dataset_name": "Cement Benchmark supplementary test data",
+  "source_project": "industrial_data/CO2_Capture_Verified_Benchmark_Data (1).xlsx",
+  "classification": "SYNTHETIC",
+  "overrides_original_data": false,
+  "operating_basis": {
+    "operating_hours_per_year": 8000,
+    "capture_targets": [0.85, 0.90, 0.95],
+    "adsorption_temperature_c": 45,
+    "desorption_temperature_c": 120
+  },
+  "process_assumptions": {
+    "working_capacity_mol_kg": 2.5,
+    "desorption_heat_kj_mol": 80,
+    "cycle_time_s": 3600,
+    "bed_superficial_velocity_m_s": 1.0,
+    "bed_height_m": 4.0,
+    "product_purity_mol_mol": 0.95
+  },
+  "energy_assumptions": {
+    "specific_electricity_kwh_per_tonne_captured": 100,
+    "specific_thermal_mj_per_tonne_captured": 3500,
+    "electricity_price_usd_kwh": 0.10,
+    "heating_price_usd_gj": 5.0,
+    "electricity_emission_factor_kg_co2_kwh": 0.386
+  },
+  "economic_assumptions": {
+    "currency": "USD",
+    "base_year": 2026,
+    "project_lifetime_years": 20,
+    "discount_rate_fraction": 0.08,
+    "installed_capex_usd": 150000000,
+    "annual_fixed_opex_usd_year": 6000000
+  },
+  "pilot_assumptions": {
+    "base_scale_fraction": 0.01,
+    "low_scale_fraction": 0.005,
+    "high_scale_fraction": 0.02
+  }
+}

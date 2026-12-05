@@ -135,11 +135,13 @@ def _analyze_rows(
     row_count = 0
 
     for row_number, raw_row in enumerate(rows, start=2):
+        row = list(raw_row)
+        if not any(value is not None and (not isinstance(value, str) or value.strip()) for value in row):
+            continue
         if row_count >= MAX_DATASET_ROWS:
             raise DatasetContentError(
                 f"The dataset exceeds the {MAX_DATASET_ROWS:,}-row processing limit."
             )
-        row = list(raw_row)
         if len(row) != len(column_names):
             raise DatasetContentError(
                 f"Row {row_number} has {len(row)} values; expected {len(column_names)}."
@@ -257,18 +259,56 @@ def inspect_xlsx(content: bytes) -> dict[str, Any]:
     try:
         if not workbook.worksheets:
             raise DatasetContentError("The XLSX file contains no worksheets.")
-        worksheet = workbook.worksheets[0]
-        rows = worksheet.iter_rows(values_only=True)
-        try:
-            header = next(rows)
-        except StopIteration as error:
-            raise DatasetContentError("The first worksheet is empty.") from error
-        return _analyze_rows(
-            header,
-            rows,
-            infer_csv_strings=False,
-            sheet_name=worksheet.title,
+        worksheets: list[dict[str, Any]] = []
+        for worksheet in workbook.worksheets:
+            row_iterator = iter(worksheet.iter_rows(values_only=True))
+            header = None
+            for candidate in row_iterator:
+                if any(
+                    value is not None and (not isinstance(value, str) or value.strip())
+                    for value in candidate
+                ):
+                    header = candidate
+                    break
+            if header is None:
+                worksheets.append({
+                    "sheet_name": worksheet.title,
+                    "row_count": 0,
+                    "column_count": 0,
+                    "duplicate_row_count": 0,
+                    "columns": [],
+                    "preview_rows": [],
+                    "warnings": ["Worksheet is empty; no header or data rows were found."],
+                })
+                continue
+            summary = _analyze_rows(
+                header,
+                row_iterator,
+                infer_csv_strings=False,
+                sheet_name=worksheet.title,
+            )
+            worksheets.append(summary)
+
+        primary = next(
+            (sheet for sheet in worksheets if sheet["column_count"] > 0),
+            worksheets[0],
         )
+        return {
+            "row_count": sum(sheet["row_count"] for sheet in worksheets),
+            "column_count": sum(sheet["column_count"] for sheet in worksheets),
+            "duplicate_row_count": sum(
+                sheet["duplicate_row_count"] for sheet in worksheets
+            ),
+            "columns": primary["columns"],
+            "preview_rows": primary["preview_rows"],
+            "warnings": [
+                f"{sheet['sheet_name']}: {warning}"
+                for sheet in worksheets
+                for warning in sheet["warnings"]
+            ],
+            "sheet_name": primary["sheet_name"],
+            "worksheets": worksheets,
+        }
     finally:
         workbook.close()
 

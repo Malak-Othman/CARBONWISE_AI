@@ -347,3 +347,106 @@ class ProcessScenario(Base):
         server_default=func.now(),
         onupdate=func.now(),
     )
+
+
+class CCUSProcessSynthesisRun(Base):
+    __tablename__ = "ccus_process_synthesis_runs"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('ready','completed_with_warnings','blocked','stale','failed')",
+            name="ck_ccus_process_synthesis_status",
+        ),
+        Index(
+            "ix_ccus_process_synthesis_project_scenario",
+            "project_id",
+            "owner_id",
+            "scenario_id",
+            "created_at",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    project_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("projects.id", ondelete="RESTRICT"), nullable=False)
+    owner_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    scenario_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("process_scenarios.id", ondelete="RESTRICT"), nullable=False)
+    engineering_model_run_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
+    engineering_basis_version: Mapped[str] = mapped_column(String(64), nullable=False)
+    basis_revision: Mapped[str] = mapped_column(String(64), nullable=False)
+    input_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    status: Mapped[str] = mapped_column(String(24), nullable=False)
+    unit_operations: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False, default=list)
+    streams: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False, default=list)
+    equipment: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False, default=list)
+    balance_status: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    warnings: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    limitations: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    missing_inputs: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    is_stale: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    stale_reason: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now())
+
+
+class CCUSPilotRun(Base):
+    __tablename__ = "ccus_pilot_runs"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('ready','completed_with_warnings','blocked','failed')",
+            name="ck_ccus_pilot_status",
+        ),
+        Index(
+            "ix_ccus_pilot_project_scenario",
+            "project_id",
+            "owner_id",
+            "scenario_id",
+            "created_at",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    project_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("projects.id", ondelete="RESTRICT"), nullable=False)
+    owner_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    scenario_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("process_scenarios.id", ondelete="RESTRICT"), nullable=False)
+    engineering_model_run_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
+    basis_revision: Mapped[str] = mapped_column(String(64), nullable=False)
+    input_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    status: Mapped[str] = mapped_column(String(24), nullable=False)
+    input_snapshot: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    results: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    assumptions: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False, default=list)
+    warnings: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    missing_inputs: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now())
+
+
+class CCUSWorkflowRun(Base):
+    __tablename__ = "ccus_workflow_runs"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('pending','running','completed','completed_with_warnings','blocked','failed')",
+            name="ck_ccus_workflow_status",
+        ),
+        Index(
+            "ix_ccus_workflow_project_scenario",
+            "project_id",
+            "owner_id",
+            "scenario_id",
+            "created_at",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    project_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("projects.id", ondelete="RESTRICT"), nullable=False)
+    owner_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    scenario_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), ForeignKey("process_scenarios.id", ondelete="RESTRICT"), nullable=True)
+    engineering_basis_version: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    basis_revision: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    status: Mapped[str] = mapped_column(String(24), nullable=False)
+    stages: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False, default=list)
+    warnings: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    blocking_reasons: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now())

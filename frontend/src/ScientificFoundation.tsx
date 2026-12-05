@@ -10,6 +10,8 @@ import {
   getScientificDataCatalogue,
   getScientificCohortReconciliation,
   importScientificParameters,
+  listEngineeringReferenceRecords,
+  listEngineeringReferenceWorkbooks,
   listProcessScenarios,
   listReferenceCases,
   listScientificParameterTemplates,
@@ -21,6 +23,8 @@ import {
   type DesignBasisField,
   type DesignBasisResponse,
   type EngineeringCalculationType,
+  type EngineeringReferenceRecord,
+  type EngineeringReferenceWorkbook,
   type LiteratureReferenceCase,
   type ProcessScenario,
   type Project,
@@ -33,6 +37,7 @@ import {
 type FoundationTab =
   | "registry"
   | "literature"
+  | "reference-library"
   | "basis"
   | "gaps"
   | "calculations"
@@ -104,12 +109,15 @@ const EMPTY_PARAMETER: ParameterDraft = {
 const TABS: Array<{ id: FoundationTab; label: string }> = [
   { id: "registry", label: "Scientific Data Registry" },
   { id: "literature", label: "Literature & Evidence" },
+  { id: "reference-library", label: "Engineering Reference Library" },
   { id: "basis", label: "Engineering Design Basis" },
   { id: "gaps", label: "Data Gaps" },
   { id: "calculations", label: "Engineering Calculations" },
   { id: "templates", label: "Data Acquisition" },
   { id: "validation", label: "Scientific Validation" },
 ];
+
+const REFERENCE_PAGE_SIZE = 25;
 
 function emptyField(required: boolean): DesignBasisField {
   return {
@@ -174,6 +182,19 @@ export default function ScientificFoundation({
   >({});
   const [parameters, setParameters] = useState<ScientificParameter[]>([]);
   const [references, setReferences] = useState<LiteratureReferenceCase[]>([]);
+  const [referenceWorkbooks, setReferenceWorkbooks] = useState<EngineeringReferenceWorkbook[]>([]);
+  const [referenceRecords, setReferenceRecords] = useState<EngineeringReferenceRecord[]>([]);
+  const [referenceDomain, setReferenceDomain] = useState("all");
+  const [referenceSourceFilename, setReferenceSourceFilename] = useState("");
+  const [referenceWorksheetName, setReferenceWorksheetName] = useState("");
+  const [referenceSearch, setReferenceSearch] = useState("");
+  const [referenceTotal, setReferenceTotal] = useState(0);
+  const [referenceOffset, setReferenceOffset] = useState(0);
+  const [referenceCatalogLoading, setReferenceCatalogLoading] = useState(true);
+  const [referenceRecordsLoading, setReferenceRecordsLoading] = useState(true);
+  const [referenceCatalogError, setReferenceCatalogError] = useState<string | null>(null);
+  const [referenceRecordsError, setReferenceRecordsError] = useState<string | null>(null);
+  const [referenceReload, setReferenceReload] = useState(0);
   const [scenarios, setScenarios] = useState<ProcessScenario[]>([]);
   const [gapReport, setGapReport] = useState<DataGapReport | null>(null);
   const [templates, setTemplates] = useState<ScientificParameterTemplate[]>([]);
@@ -204,6 +225,63 @@ export default function ScientificFoundation({
     (scenario) => scenario.id === selectedScenarioId,
   );
   const isDirty = basisDirty || parameterDirty;
+
+  useEffect(() => {
+    let active = true;
+    setReferenceCatalogLoading(true);
+    setReferenceCatalogError(null);
+    void listEngineeringReferenceWorkbooks()
+      .then((workbooks) => {
+        if (active) setReferenceWorkbooks(workbooks);
+      })
+      .catch((loadError: unknown) => {
+        if (active) setReferenceCatalogError(getApiErrorMessage(loadError));
+      })
+      .finally(() => {
+        if (active) setReferenceCatalogLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [referenceReload]);
+
+  useEffect(() => {
+    let active = true;
+    setReferenceRecordsLoading(true);
+    setReferenceRecordsError(null);
+    void listEngineeringReferenceRecords({
+      reference_domain: referenceDomain === "all" ? undefined : referenceDomain,
+      source_filename: referenceSourceFilename || undefined,
+      worksheet_name: referenceWorksheetName || undefined,
+      search: referenceSearch.trim() || undefined,
+      offset: referenceOffset,
+      limit: REFERENCE_PAGE_SIZE,
+    })
+      .then((page) => {
+        if (!active) return;
+        setReferenceRecords(page.items);
+        setReferenceTotal(page.total);
+      })
+      .catch((loadError: unknown) => {
+        if (!active) return;
+        setReferenceRecords([]);
+        setReferenceTotal(0);
+        setReferenceRecordsError(getApiErrorMessage(loadError));
+      })
+      .finally(() => {
+        if (active) setReferenceRecordsLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [
+    referenceDomain,
+    referenceOffset,
+    referenceReload,
+    referenceSearch,
+    referenceSourceFilename,
+    referenceWorksheetName,
+  ]);
 
   useEffect(() => {
     const source = `scientific-foundation:${selectedProjectId ?? "none"}`;
@@ -495,6 +573,22 @@ export default function ScientificFoundation({
   const selectedReference = references.find(
     (reference) => reference.id === draft.literature_reference_case_id,
   );
+  const referenceDomains = Array.from(
+    new Set(referenceWorkbooks.map((workbook) => workbook.reference_domain)),
+  );
+  const filteredReferenceWorkbooks = referenceWorkbooks.filter(
+    (workbook) =>
+      referenceDomain === "all" ||
+      workbook.reference_domain === referenceDomain,
+  );
+  const selectedReferenceWorkbook = referenceWorkbooks.find(
+    (workbook) => workbook.source_filename === referenceSourceFilename,
+  );
+  const referencePageCount = Math.max(
+    1,
+    Math.ceil(referenceTotal / REFERENCE_PAGE_SIZE),
+  );
+  const referencePage = Math.floor(referenceOffset / REFERENCE_PAGE_SIZE) + 1;
 
   return (
     <section className="scientific-foundation">
@@ -681,6 +775,181 @@ export default function ScientificFoundation({
                   {reference.limitations.length > 0 && <p>Limitations: {reference.limitations.join("; ")}</p>}
                 </article>
               ))}
+            </div>
+          ) : tab === "reference-library" ? (
+            <div className="scientific-foundation__records">
+              <article className="surface-card scientific-foundation__record">
+                <div>
+                  <div className="section-kicker">SHARED SOURCE DATA</div>
+                  <h3>Engineering reference library</h3>
+                  <p>
+                    Workbook rows are retained with their original worksheet columns, values,
+                    source row, and file checksum. Imported records are unreviewed and are not
+                    automatically applied to calculations. Check technology, unit, basis,
+                    operating conditions, and provenance before entering a value as a
+                    project-specific calculation input.
+                  </p>
+                </div>
+                <div className="scientific-foundation__literature-parameters">
+                  {referenceCatalogLoading ? (
+                    <p role="status">Loading workbook catalog…</p>
+                  ) : referenceWorkbooks.length === 0 && !referenceCatalogError ? (
+                    <p>No engineering reference workbooks are available.</p>
+                  ) : referenceWorkbooks.map((workbook) => (
+                    <div key={workbook.source_filename}>
+                      <strong>{workbook.source_filename}</strong>
+                      <div>
+                        {workbook.reference_domain.replace(/_/g, " ")} · {workbook.record_count} records ·{" "}
+                        {workbook.worksheet_count} worksheets
+                      </div>
+                      <div>{workbook.worksheet_names.join(", ")}</div>
+                      <small>SHA-256: {workbook.workbook_sha256}</small>
+                    </div>
+                  ))}
+                </div>
+              </article>
+              {(referenceCatalogError || referenceRecordsError) && (
+                <div className="scientific-foundation__message scientific-foundation__message--error" role="alert">
+                  <p>
+                    {referenceCatalogError && `Workbook catalog: ${referenceCatalogError}`}
+                    {referenceCatalogError && referenceRecordsError && " "}
+                    {referenceRecordsError && `Reference records: ${referenceRecordsError}`}
+                  </p>
+                  <button
+                    className="button button--secondary"
+                    type="button"
+                    onClick={() => setReferenceReload((current) => current + 1)}
+                  >
+                    Retry loading reference library
+                  </button>
+                </div>
+              )}
+              <div className="surface-card scientific-foundation__record">
+                <div className="scientific-foundation__two-column">
+                  <label className="field-label">
+                    Reference domain
+                    <select
+                      value={referenceDomain}
+                      disabled={referenceCatalogLoading || Boolean(referenceCatalogError)}
+                      onChange={(event) => {
+                        setReferenceDomain(event.target.value);
+                        setReferenceSourceFilename("");
+                        setReferenceWorksheetName("");
+                        setReferenceOffset(0);
+                      }}
+                    >
+                      <option value="all">All domains</option>
+                      {referenceDomains.map((domain) => (
+                        <option key={domain} value={domain}>{domain.replace(/_/g, " ")}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="field-label">
+                    Workbook
+                    <select
+                      value={referenceSourceFilename}
+                      disabled={referenceCatalogLoading || Boolean(referenceCatalogError)}
+                      onChange={(event) => {
+                        setReferenceSourceFilename(event.target.value);
+                        setReferenceWorksheetName("");
+                        setReferenceOffset(0);
+                      }}
+                    >
+                      <option value="">All workbooks</option>
+                      {filteredReferenceWorkbooks.map((workbook) => (
+                        <option key={workbook.source_filename} value={workbook.source_filename}>
+                          {workbook.source_filename}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="field-label">
+                    Worksheet
+                    <select
+                      value={referenceWorksheetName}
+                      disabled={!selectedReferenceWorkbook}
+                      onChange={(event) => {
+                        setReferenceWorksheetName(event.target.value);
+                        setReferenceOffset(0);
+                      }}
+                    >
+                      <option value="">All worksheets</option>
+                      {selectedReferenceWorkbook?.worksheet_names.map((worksheet) => (
+                        <option key={worksheet} value={worksheet}>{worksheet}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="field-label">
+                    Search values and source fields
+                    <input
+                      type="search"
+                      value={referenceSearch}
+                      onChange={(event) => {
+                        setReferenceSearch(event.target.value);
+                        setReferenceOffset(0);
+                      }}
+                      placeholder="Search worksheets, units, properties, or citations"
+                    />
+                  </label>
+                </div>
+                <p role="status">
+                  Showing {referenceTotal === 0 ? 0 : referenceOffset + 1}–
+                  {Math.min(referenceOffset + referenceRecords.length, referenceTotal)} of {referenceTotal} matching records
+                  ({referenceWorkbooks.reduce((total, item) => total + item.record_count, 0)} current records in the library).
+                </p>
+              </div>
+              {referenceRecordsLoading ? (
+                <div className="project-section-empty surface-card" role="status">
+                  Loading reference records…
+                </div>
+              ) : referenceRecordsError ? null : referenceTotal === 0 ? (
+                <div className="project-section-empty surface-card" role="status">
+                  No reference rows match these filters.
+                </div>
+              ) : (
+                <>
+                  {referenceRecords.map((record) => (
+                    <details
+                      className="surface-card scientific-foundation__record"
+                      key={record.id}
+                    >
+                      <summary>
+                        <strong>{record.worksheet_name}</strong> · row {record.source_row_number} ·{" "}
+                        {record.source_filename} · {record.review_status.replace(/_/g, " ")}
+                      </summary>
+                      <dl>
+                        {record.column_names.map((column, index) => (
+                          <div key={`${record.id}-${index}`}>
+                            <dt>{column ?? `Column ${index + 1}`}</dt>
+                            <dd>{formatDetail(record.raw_values[index])}</dd>
+                          </div>
+                        ))}
+                      </dl>
+                      <p>Domain: {record.reference_domain.replace(/_/g, " ")}</p>
+                      <p>Workbook SHA-256: {record.workbook_sha256}</p>
+                    </details>
+                  ))}
+                  <nav className="scientific-foundation__actions" aria-label="Reference library pagination">
+                    <button
+                      className="button button--secondary"
+                      type="button"
+                      disabled={referenceRecordsLoading || referenceOffset === 0}
+                      onClick={() => setReferenceOffset((offset) => Math.max(0, offset - REFERENCE_PAGE_SIZE))}
+                    >
+                      Previous
+                    </button>
+                    <span role="status">Page {referencePage} of {referencePageCount}</span>
+                    <button
+                      className="button button--secondary"
+                      type="button"
+                      disabled={referenceRecordsLoading || referencePage >= referencePageCount}
+                      onClick={() => setReferenceOffset((offset) => offset + REFERENCE_PAGE_SIZE)}
+                    >
+                      Next
+                    </button>
+                  </nav>
+                </>
+              )}
             </div>
           ) : tab === "basis" ? (
             <div className="scientific-foundation__records">

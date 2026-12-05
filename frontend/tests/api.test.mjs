@@ -5,37 +5,104 @@ import {
   ApiError,
   createMaterial,
   createMaterialFromDataset,
+  addMaterialEvidence,
+  assessMaterialSelection,
   createGasStreamFromDataset,
   createProcessScenario,
   createProcessSource,
   createProject,
   deleteProcessScenario,
   deleteMaterial,
+  emailScenarioReport,
   exportScenarioReport,
   getCsrfToken,
   getCurrentUser,
   getModelAvailability,
+  getMaterialSelectionAssessment,
+  getProjectTechnologyScreening,
+  runProjectTechnologyScreening,
+  getProjectEngineeringBasis,
+  generateProjectScenarios,
   getDataGapReport,
   getEngineeringDesignBasis,
   listScientificParameters,
   saveEngineeringDesignBasisVersion,
   importScientificParameters,
   listMaterials,
+  listMaterialEvidence,
+  listMaterialSelectionCandidates,
   listIndustries,
   listProjects,
   listProcessScenarios,
   listEngineeringCalculations,
+  listEngineeringEquations,
   runEngineeringCalculation,
   compareProcessScenarios,
+  compareIndependentEngineeringScenarios,
   requestPrediction,
+  reviewMaterialEvidence,
+  registerMaterialEvidenceSource,
+  compareMaterialEvidence,
   registerAccount,
   loginAccount,
   logoutAccount,
   renameProcessScenario,
+  saveProcessScenarioAnalysisInputs,
+  selectScenarioMaterial,
   subscribeToSessionExpired,
+  triggerBlobDownload,
   updateMaterial,
   getVisualizationSnapshot,
 } from "../src/api.ts";
+
+test("equation catalog API reads source-linked engineering equations", async () => {
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (input, init = {}) => {
+    calls.push({ url: String(input), init });
+    return new Response(JSON.stringify([
+      { equation_id: "EQ-GAS-IDEAL-001", name: "Ideal gas law", sources: [] },
+    ]), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try {
+    const records = await listEngineeringEquations();
+    assert.equal(records[0].equation_id, "EQ-GAS-IDEAL-001");
+    assert.ok(calls[0].url.endsWith("/api/engineering-equations"));
+    assert.equal(calls[0].init.credentials, "include");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("project engineering basis API is scoped to the requested project", async () => {
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (input, init = {}) => {
+    calls.push({ url: String(input), init });
+    return new Response(JSON.stringify({
+      project_id: "project/id",
+      revision: "basis-revision",
+      datasets: [],
+      observations: [],
+      groups: [],
+      scope_ambiguities: [],
+      missing_reported: [],
+      module_gaps: {},
+      calculated: [],
+      state_counts: {},
+      warnings: [],
+    }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try {
+    const basis = await getProjectEngineeringBasis("project/id");
+    assert.equal(basis.project_id, "project/id");
+    assert.equal(basis.revision, "basis-revision");
+    assert.ok(calls[0].url.endsWith("/api/projects/project%2Fid/engineering-basis"));
+    assert.equal(calls[0].init.credentials, "include");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
 
 test("API writes include credentials and a CSRF token", async () => {
   const originalFetch = globalThis.fetch;
@@ -482,6 +549,96 @@ test("scenario report downloads use the shared API origin and cookie credentials
   }
 });
 
+test("blob downloads defer object URL revocation until after the click", () => {
+  const originalDocument = globalThis.document;
+  const originalCreateObjectURL = URL.createObjectURL;
+  const originalRevokeObjectURL = URL.revokeObjectURL;
+  const originalSetTimeout = globalThis.setTimeout;
+  const scheduled = [];
+  const revoked = [];
+  const link = {
+    href: "",
+    download: "",
+    clickCalled: false,
+    removed: false,
+    click() {
+      this.clickCalled = true;
+    },
+    remove() {
+      this.removed = true;
+    },
+  };
+  URL.createObjectURL = () => "blob:scenario-report";
+  URL.revokeObjectURL = (url) => revoked.push(url);
+  globalThis.setTimeout = (callback, delay) => {
+    scheduled.push({ callback, delay });
+    return 1;
+  };
+  globalThis.document = {
+    createElement: (tag) => {
+      assert.equal(tag, "a");
+      return link;
+    },
+    body: {
+      appendChild: (element) => assert.equal(element, link),
+    },
+  };
+
+  try {
+    triggerBlobDownload(new Blob(["report"]), "scenario.pdf");
+    assert.equal(link.href, "blob:scenario-report");
+    assert.equal(link.download, "scenario.pdf");
+    assert.equal(link.clickCalled, true);
+    assert.equal(link.removed, true);
+    assert.deepEqual(revoked, []);
+    assert.equal(scheduled.length, 1);
+    scheduled[0].callback();
+    assert.deepEqual(revoked, ["blob:scenario-report"]);
+  } finally {
+    globalThis.document = originalDocument;
+    URL.createObjectURL = originalCreateObjectURL;
+    URL.revokeObjectURL = originalRevokeObjectURL;
+    globalThis.setTimeout = originalSetTimeout;
+  }
+});
+
+test("scenario report email uses the authenticated API and includes recipient and CSRF", async () => {
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (input, init = {}) => {
+    const call = { url: String(input), init };
+    calls.push(call);
+    if (call.url.endsWith("/api/auth/csrf")) {
+      return new Response(JSON.stringify({ csrf_token: "report-email-csrf" }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    return new Response(JSON.stringify({ message: "Reports sent." }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+  try {
+    const result = await emailScenarioReport(
+      "project-id",
+      "scenario-id",
+      "delivered@resend.dev",
+    );
+    const write = calls.at(-1);
+    assert.equal(result.message, "Reports sent.");
+    assert.match(write.url, /\/api\/reports\/projects\/project-id\/scenarios\/scenario-id\/email$/);
+    assert.equal(write.init.method, "POST");
+    assert.equal(write.init.credentials, "include");
+    assert.equal(new Headers(write.init.headers).get("X-CSRF-Token"), "report-email-csrf");
+    assert.deepEqual(JSON.parse(write.init.body), {
+      recipient_email: "delivered@resend.dev",
+    });
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("Material Lab API calls preserve explicit input and use authenticated owner-scoped routes", async () => {
   const originalFetch = globalThis.fetch;
   const calls = [];
@@ -572,6 +729,137 @@ test("Material Lab API calls preserve explicit input and use authenticated owner
     const importCall = calls.find((call) => call.url.endsWith("/api/processed-datasets/processed-id/materials"));
     assert.equal(JSON.parse(importCall.init.body).mapping_confirmed, true);
     assert.equal(importCall.url, "http://localhost:8000/api/processed-datasets/processed-id/materials");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("scenario material selection and evidence APIs use project-scoped routes and CSRF-protected writes", async () => {
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (input, init = {}) => {
+    const url = String(input);
+    calls.push({ url, init });
+    if (url.endsWith("/api/auth/csrf")) {
+      return new Response(JSON.stringify({ csrf_token: "material-selection-csrf" }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    return new Response(
+      JSON.stringify(url.endsWith("/evidence") ? [] : { accepted: true }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    );
+  };
+
+  try {
+    await listMaterialSelectionCandidates("project id", "scenario/id");
+    await assessMaterialSelection("project id", "scenario/id");
+    await getMaterialSelectionAssessment("project id", "scenario/id");
+    await selectScenarioMaterial("project id", "scenario/id", "candidate/id", true);
+    await listMaterialEvidence("project id", "material/id");
+    await addMaterialEvidence("project id", "material/id", {
+      property_name: "CO2 permeance",
+      raw_value: "100",
+      raw_unit: "GPU",
+      normalized_value: 100,
+      normalized_unit: "GPU",
+      conditions: {},
+      applicable_technology: "membrane",
+      validity_range: {},
+      evidence_category: "literature_estimate",
+      source_title: "Test source",
+      source_type: "peer_reviewed_paper",
+      source_publisher: null,
+      source_authors: null,
+      source_doi: null,
+      source_url: "https://example.test/source",
+      source_location: null,
+      data_classification: "literature_value",
+      warnings: [],
+    });
+    await reviewMaterialEvidence(
+      "project id",
+      "material/id",
+      "evidence/id",
+      "ACCEPTED",
+      "experimental_measurement",
+      "Reviewed source and conditions.",
+      {
+        source_identifiable: "pass",
+        material_identity_unambiguous: "pass",
+        property_defined: "pass",
+        units_and_basis_known: "pass",
+        conditions_available: "pass",
+        measurement_method_known: "pass",
+        family_mode_applicable: "pass",
+        validity_range_checked: "pass",
+        uncertainty_limitations_recorded: "pass",
+        contradictory_evidence_checked: "pass",
+      },
+    );
+
+    assert.ok(calls.some(({ url }) =>
+      url.endsWith("/api/projects/project%20id/scenarios/scenario%2Fid/material-selection/candidates"),
+    ));
+    assert.ok(calls.some(({ url }) =>
+      url.endsWith("/api/projects/project%20id/materials/material%2Fid/evidence/evidence%2Fid/review"),
+    ));
+    const writes = calls.filter(({ init }) => init.method === "POST");
+    assert.equal(writes.length, 4);
+    for (const { init } of writes) {
+      assert.equal(init.credentials, "include");
+      assert.ok(new Headers(init.headers).get("X-CSRF-Token"));
+    }
+    const selection = writes.find(({ url }) => url.endsWith("/material-selection/select"));
+    assert.deepEqual(JSON.parse(selection.init.body), {
+      candidate_id: "candidate/id",
+      acknowledge_unknown_constraints: true,
+    });
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("Material evidence source and comparability APIs use stable project routes", async () => {
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (input, init = {}) => {
+    const url = String(input);
+    calls.push({ url, init });
+    if (url.endsWith("/api/auth/csrf")) {
+      return new Response(JSON.stringify({ csrf_token: "material-evidence-csrf" }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    return new Response(JSON.stringify({ status: "INSUFFICIENT_EVIDENCE" }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+
+  try {
+    await registerMaterialEvidenceSource({
+      source_title: "Test report",
+      doi: "10.1000/test",
+      source_type: "technical_report",
+      document_access_status: "metadata_only",
+    });
+    await compareMaterialEvidence("project/id", "co2_permeance", ["evidence/1", "evidence/2"]);
+    assert.ok(calls.some(({ url }) => url.endsWith("/api/materials/evidence-sources")));
+    assert.ok(calls.some(({ url }) =>
+      url.endsWith("/api/projects/project%2Fid/materials/evidence-comparability"),
+    ));
+    const comparison = calls.find(({ url }) => url.endsWith("/materials/evidence-comparability"));
+    assert.deepEqual(JSON.parse(comparison.init.body), {
+      property_key: "co2_permeance",
+      evidence_ids: ["evidence/1", "evidence/2"],
+    });
+    for (const { init } of calls.filter(({ init }) => init.method === "POST")) {
+      assert.equal(init.credentials, "include");
+      assert.ok(new Headers(init.headers).get("X-CSRF-Token"));
+    }
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -676,6 +964,51 @@ test("Engineering calculation API preserves scenario ownership and calculation t
   }
 });
 
+test("Engineering calculation API supports the Excel cement benchmark case", async () => {
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (input, init = {}) => {
+    const url = String(input);
+    calls.push({ url, init });
+    if (url.endsWith("/api/auth/csrf")) {
+      return new Response(JSON.stringify({ csrf_token: "engineering-test-csrf" }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    return new Response(JSON.stringify({
+      id: "cement-benchmark-run-id",
+      calculation_type: "industrial_case",
+      status: "ready",
+      calculation_version: "cement-benchmark-1.0",
+      input_hash: "b".repeat(64),
+      missing_inputs: [],
+      warnings: [],
+      results: { case_id: "EXCEL_CEMENT_BENCHMARK" },
+    }), {
+      status: 201,
+      headers: { "content-type": "application/json" },
+    });
+  };
+  try {
+    const run = await runEngineeringCalculation(
+      "project-id",
+      "scenario-id",
+      "industrial_case",
+    );
+    assert.equal(run.calculation_type, "industrial_case");
+    assert.equal(run.results.case_id, "EXCEL_CEMENT_BENCHMARK");
+    const write = calls.find((call) => call.init.method === "POST");
+    assert.equal(new Headers(write.init.headers).get("X-CSRF-Token"), "engineering-test-csrf");
+    assert.deepEqual(JSON.parse(write.init.body), {
+      calculation_type: "industrial_case",
+      analysis_inputs: {},
+    });
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("Scenario comparison API preserves scenario IDs and no ranking", async () => {
   const originalFetch = globalThis.fetch;
   const calls = [];
@@ -693,6 +1026,12 @@ test("Scenario comparison API preserves scenario IDs and no ranking", async () =
       comparison: [],
       incompatible: [],
       ranking: [],
+      recommendation: {
+        status: "unavailable",
+        summary: "Insufficient evidence.",
+        criteria: [],
+        required_data: [],
+      },
       limitations: ["No ranking is claimed."],
     }), { status: 200, headers: { "content-type": "application/json" } });
   };
@@ -700,9 +1039,126 @@ test("Scenario comparison API preserves scenario IDs and no ranking", async () =
     await getCsrfToken();
     const result = await compareProcessScenarios("project-id", ["scenario-a", "scenario-b"]);
     assert.deepEqual(result.ranking, []);
+    assert.equal(result.recommendation.status, "unavailable");
     const write = calls.find((call) => call.init.method === "POST");
     assert.equal(write.input.endsWith("/api/process/projects/project-id/scenarios/compare"), true);
     assert.deepEqual(JSON.parse(write.init.body).scenario_ids, ["scenario-a", "scenario-b"]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("Independent engineering scenario comparison API uses the live comparison endpoint", async () => {
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (input, init = {}) => {
+    calls.push({ input: String(input), init });
+    const payload = String(input).includes("/api/auth/csrf")
+      ? { csrf_token: "test-csrf" }
+      : {
+          comparison_type: "independent_engineering_scenarios",
+          common_basis: { valid: true, invalid: [], warnings: [] },
+          scenarios: [],
+          best_by_metric: {},
+          limitations: ["No universal winner."],
+        };
+    return new Response(JSON.stringify(payload), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+  try {
+    await getCsrfToken();
+    const result = await compareIndependentEngineeringScenarios(
+      "project-id",
+      ["scenario-a", "scenario-b"],
+    );
+    assert.equal(result.comparison_type, "independent_engineering_scenarios");
+    const write = calls.find((call) => call.init.method === "POST");
+    assert.equal(
+      write.input.endsWith(
+        "/api/process/projects/project-id/scenarios/engineering-compare",
+      ),
+      true,
+    );
+    assert.deepEqual(
+      JSON.parse(write.init.body).scenario_ids,
+      ["scenario-a", "scenario-b"],
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("technology screening and generation APIs preserve active project context", async () => {
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (input, init = {}) => {
+    const url = String(input);
+    calls.push({ url, init });
+    if (url.endsWith("/api/auth/csrf")) {
+      return new Response(JSON.stringify({ csrf_token: "screening-csrf" }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    if (url.endsWith("/technology-screening/run?scenario_id=scenario-id")) {
+      return new Response(JSON.stringify({
+        screening_run_id: "screening-run-id",
+        basis_revision: "basis-revision",
+        input_hash: "input-hash",
+        stale: false,
+        stale_reason: null,
+        created_at: "2026-12-02T00:00:00Z",
+        project_id: "project-id",
+        scenario_id: "scenario-id",
+        source: null,
+        gas_stream: { id: "stream-id" },
+        candidates: [],
+        major_retrofit_alternatives: [],
+        out_of_scope_alternatives: [],
+        ranking: { status: "not_ranked", reason: "No comparable evidence.", method: null, criteria: [] },
+        limitations: [],
+        missing_information: [],
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    if (url.endsWith("/scenarios/generate")) {
+      return new Response(JSON.stringify({
+        project_id: "project-id",
+        base_scenario_id: "scenario-id",
+        created_count: 1,
+        existing_count: 0,
+        created: [],
+        excluded: [],
+        limitations: [],
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    return new Response(JSON.stringify({
+      project_id: "project-id",
+      scenario_id: "scenario-id",
+      source: null,
+      gas_stream: { id: "stream-id" },
+      candidates: [],
+      limitations: [],
+      missing_information: [],
+    }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try {
+    const screening = await runProjectTechnologyScreening("project-id", "scenario-id");
+    const persistedScreening = await getProjectTechnologyScreening("project-id", "scenario-id");
+    const generated = await generateProjectScenarios("project-id", "scenario-id");
+    assert.equal(screening.gas_stream.id, "stream-id");
+    assert.equal(screening.screening_run_id, "screening-run-id");
+    assert.equal(persistedScreening.gas_stream.id, "stream-id");
+    assert.equal(generated.created_count, 1);
+    const run = calls.find((call) => call.url.includes("/technology-screening/run"));
+    assert.equal(run.url.endsWith("/technology-screening/run?scenario_id=scenario-id"), true);
+    assert.equal(run.init.method, "POST");
+    assert.ok(new Headers(run.init.headers).get("X-CSRF-Token"));
+    const retrieval = calls.find((call) => call.url.endsWith("/technology-screening?scenario_id=scenario-id"));
+    assert.equal(retrieval.init.method, "GET");
+    const generation = calls.find((call) => call.url.endsWith("/scenarios/generate"));
+    assert.deepEqual(JSON.parse(generation.init.body), { scenario_id: "scenario-id" });
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -830,9 +1286,19 @@ test("Process Designer API preserves explicit project mappings and scenario inpu
       notes: null,
     });
     assert.equal(scenario.id, "scenario-id");
+    const analysisInputs = {
+      flow_reference_temperature: { value: "0", unit: "°C" },
+      flow_reference_pressure: { value: "1.01325", unit: "bar(a)" },
+    };
+    await saveProcessScenarioAnalysisInputs(
+      "project-id",
+      "scenario-id",
+      "Synthetic scenario",
+      analysisInputs,
+    );
 
     const writes = calls.filter((call) => call.init.method && call.init.method !== "GET");
-    assert.equal(writes.length, 3);
+    assert.equal(writes.length, 4);
     for (const call of writes) {
       assert.equal(call.init.credentials, "include");
       assert.equal(new Headers(call.init.headers).get("X-CSRF-Token"), "process-test-csrf");
@@ -841,6 +1307,9 @@ test("Process Designer API preserves explicit project mappings and scenario inpu
     assert.equal(JSON.parse(importCall.init.body).component_columns.co2, 0);
     const scenarioCall = calls.find((call) => call.url.endsWith("/scenarios") && call.init.method === "POST");
     assert.equal(JSON.parse(scenarioCall.init.body).gas_stream_id, "gas-stream-id");
+    const analysisCall = calls.find((call) => call.url.endsWith("/scenarios/scenario-id"));
+    assert.equal(analysisCall.init.method, "PATCH");
+    assert.deepEqual(JSON.parse(analysisCall.init.body).analysis_inputs, analysisInputs);
   } finally {
     globalThis.fetch = originalFetch;
   }

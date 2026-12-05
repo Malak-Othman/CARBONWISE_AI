@@ -1,12 +1,22 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useState,
+  type FormEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from "react";
 import {
   createCaptureTechnology,
   createGasStream,
   createGasStreamFromDataset,
   createProcessConfiguration,
   createProcessScenario,
+  generateProjectScenarios,
+  runProjectTechnologyScreening,
   createProcessSource,
   createReferenceCase,
+  compareProcessScenarios,
   deleteProcessScenario,
   duplicateProcessScenario,
   runLangmuirIsotherm,
@@ -26,8 +36,14 @@ import {
   listProcessingVersions,
   listReferenceCases,
   renameProcessScenario,
+  saveProcessScenarioAnalysisInputs,
   runEngineeringCalculation,
   listEngineeringCalculations,
+  listEngineeringEquations,
+  listEngineeringModelRuns,
+  generateProcessSynthesis,
+  getProcessSynthesis,
+  runEngineeringModel,
   uploadDataset,
   verifyReferenceParameter,
   type CaptureTechnology,
@@ -49,8 +65,20 @@ import {
   type Project,
   type CalculationRun,
   type EngineeringCalculationType,
+  type GeneratedScenarioBatch,
+  type ProjectTechnologyScreening,
+  type EngineeringModelRun,
+  type ProcessSynthesisRun,
+  type EngineeringEquationRecord,
+  type ScenarioComparisonResult,
   type VerificationStatus,
 } from "./api";
+import {
+  ProcessEngineeringVisualizations,
+  TechnologySelectionVisualizations,
+} from "./ModuleEngineeringVisualizations";
+import ProjectEngineeringBasis from "./ProjectEngineeringBasis";
+import { selectActiveProcessData } from "./processDesignerData";
 
 interface ProcessDesignerProps {
   projects: Project[];
@@ -113,6 +141,27 @@ function blankConditionDraft(): ConditionDraft {
   return Object.fromEntries(
     CONDITION_FIELDS.map(([key]) => [key, { value: "", unit: "", unitSource: "" }]),
   ) as ConditionDraft;
+}
+
+function measurementText(value: unknown): string {
+  if (typeof value !== "object" || value === null || !("value" in value)) {
+    return "Unavailable";
+  }
+  const measurement = value as Record<string, unknown>;
+  const measuredValue = measurement.value;
+  const unit = measurement.unit;
+  if (measuredValue === null || measuredValue === undefined || measuredValue === "") {
+    return "Unavailable";
+  }
+  return `${String(measuredValue)}${unit ? ` ${String(unit)}` : ""}`;
+}
+
+function measurementSource(value: unknown): string {
+  if (typeof value !== "object" || value === null || !("source_reference" in value)) {
+    return "Source not stated";
+  }
+  const source = value.source_reference;
+  return typeof source === "string" && source ? source : "Source not stated";
 }
 
 function blankColumnSelections(): ColumnSelections {
@@ -191,6 +240,274 @@ function warningKey(value: string) {
   return value.toLowerCase().replace(/_/g, " ");
 }
 
+export function PersistedProcessPFD({
+  synthesis,
+}: {
+  synthesis: ProcessSynthesisRun | null;
+}) {
+  const markerPrefix = useId().replace(/:/g, "");
+  const [selectedTag, setSelectedTag] = useState("");
+  const [zoom, setZoom] = useState(1);
+  const equipment = synthesis?.equipment ?? [];
+  const streams = synthesis?.streams ?? [];
+  const operations = synthesis?.unit_operations ?? [];
+  const selectedEquipment = equipment.find((item) => String(item.tag) === selectedTag) ?? null;
+  const selectedStream = streams.find((item) => String(item.tag) === selectedTag) ?? null;
+
+  if (!synthesis || synthesis.is_stale || equipment.length === 0) {
+    return (
+      <section className="engineering-pfd engineering-pfd--empty">
+        <div className="engineering-pfd__empty-icon">PFD</div>
+        <h3>Process flow diagram unavailable</h3>
+        <p>{synthesis?.is_stale
+          ? synthesis.stale_reason ?? "The persisted process synthesis is stale and must be regenerated."
+          : synthesis?.missing_inputs.join(" · ") || "No persisted equipment records are available for this scenario."}</p>
+      </section>
+    );
+  }
+
+  const nodeWidth = 104;
+  const nodeHeight = 68;
+  const positions = equipment.map((_, index) => ({
+    x: 42 + index * 176,
+    y: 145,
+  }));
+  const lastPosition = positions[positions.length - 1];
+  const contentWidth = Math.max(500, lastPosition ? lastPosition.x + nodeWidth + 42 : 500);
+  const contentHeight = 360;
+  const equipmentIndexByEndpoint = new Map<string, number>();
+  const indexByTag = new Map(equipment.map((item, index) => [String(item.tag), index]));
+  equipment.forEach((item, index) => {
+    equipmentIndexByEndpoint.set(String(item.equipment_id ?? ""), index);
+  });
+  operations.forEach((operation) => {
+    const operationId = String(operation.id ?? "");
+    const equipmentIndex = indexByTag.get(String(operation.tag ?? ""));
+    if (operationId && equipmentIndex !== undefined) {
+      equipmentIndexByEndpoint.set(operationId, equipmentIndex);
+    }
+  });
+  const connections = streams.flatMap((stream, index) => {
+    const fromId = typeof stream.from_unit_id === "string" ? stream.from_unit_id : "";
+    const toId = typeof stream.to_unit_id === "string" ? stream.to_unit_id : "";
+    const fromIndex = fromId ? equipmentIndexByEndpoint.get(fromId) : undefined;
+    const toIndex = toId ? equipmentIndexByEndpoint.get(toId) : undefined;
+    if ((!fromId && !toId) || (fromId && fromIndex === undefined) || (toId && toIndex === undefined)) {
+      return [];
+    }
+    return [{
+      stream,
+      index,
+      fromX: fromIndex === undefined ? 14 : positions[fromIndex].x + nodeWidth,
+      toX: toIndex === undefined ? contentWidth - 14 : positions[toIndex].x,
+      y: positions[0].y + nodeHeight / 2,
+    }];
+  });
+  const viewWidth = contentWidth / zoom;
+  const viewHeight = contentHeight / zoom;
+  const viewX = (contentWidth - viewWidth) / 2;
+  const viewY = (contentHeight - viewHeight) / 2;
+  const viewBox = `${viewX} ${viewY} ${viewWidth} ${viewHeight}`;
+
+  return (
+    <section className="engineering-pfd">
+      <div className="engineering-pfd__toolbar">
+        <div>
+          <span>PROCESS FLOW DIAGRAM</span>
+          <h3>Persisted process topology</h3>
+        </div>
+        <div className="engineering-pfd__toolbar-actions">
+          <button type="button" onClick={() => setZoom((value) => Math.max(1, value - 0.25))} aria-label="Zoom out">-</button>
+          <button type="button" onClick={() => setZoom(1)} aria-label="Fit to screen">Fit</button>
+          <button type="button" onClick={() => setZoom((value) => Math.min(2, value + 0.25))} aria-label="Zoom in">+</button>
+          <div className="engineering-pfd__status">
+            <i className={synthesis.status.includes("ready") || synthesis.status.includes("warnings") ? "ready" : "blocked"} />
+            {synthesis.status.replace(/_/g, " ").toUpperCase()}
+          </div>
+        </div>
+      </div>
+      <div className="engineering-pfd__workspace">
+        <div className="engineering-pfd__canvas">
+          <svg viewBox={viewBox} role="img" aria-label="Persisted process flow diagram">
+            <defs>
+              <marker id={`${markerPrefix}-arrow-feed`} viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M 0 0 L 10 5 L 0 10 z" fill="#63b5ff" />
+              </marker>
+              <marker id={`${markerPrefix}-arrow-co2`} viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M 0 0 L 10 5 L 0 10 z" fill="#3bd6c8" />
+              </marker>
+            </defs>
+            {connections.map(({ stream, index, fromX, toX, y }) => {
+              const label = `${String(stream.tag ?? "")} ${String(stream.name ?? "")}`.toLowerCase();
+              const isCo2 = /co2|product/.test(label);
+              const isCooling = /cooling|water|cw/.test(label);
+              const isThermal = /steam|thermal|heating|stm/.test(label);
+              const lineClass = isCo2
+                ? "pfd-line--co2"
+                : isCooling ? "pfd-line--cooling" : isThermal ? "pfd-line--thermal" : "pfd-line--feed";
+              const marker = isCo2 ? `${markerPrefix}-arrow-co2` : `${markerPrefix}-arrow-feed`;
+              const midX = (fromX + toX) / 2;
+              return (
+                <g
+                  key={String(stream.stream_id ?? index)}
+                  className={`pfd-stream-label ${selectedTag === String(stream.tag) ? "is-active" : ""}`}
+                  role="button"
+                  tabIndex={0}
+                  aria-label={`Select stream ${String(stream.tag ?? stream.name ?? index + 1)}`}
+                  onClick={() => setSelectedTag(String(stream.tag ?? ""))}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" || event.key === " ") {
+                      event.preventDefault();
+                      setSelectedTag(String(stream.tag ?? ""));
+                    }
+                  }}
+                >
+                  <line x1={fromX} y1={y} x2={toX} y2={y} className={`pfd-line ${lineClass}`} markerEnd={`url(#${marker})`} />
+                  <text x={midX} y={y - 12} textAnchor="middle">{String(stream.tag ?? stream.name ?? `Stream ${index + 1}`)}</text>
+                </g>
+              );
+            })}
+            {equipment.map((item, index) => {
+              const position = positions[index];
+              const kind = `${String(item.equipment_type)} ${String(item.service ?? "")}`.toLowerCase();
+              const active = String(item.tag) === selectedTag;
+              const select = () => setSelectedTag(String(item.tag));
+              const accessibility = {
+                className: `pfd-node ${active ? "is-active" : ""}`,
+                role: "button" as const,
+                tabIndex: 0,
+                "aria-label": `Select equipment ${String(item.tag)} ${String(item.service ?? item.equipment_type)}`,
+                onClick: select,
+                onKeyDown: (event: ReactKeyboardEvent<SVGGElement>) => {
+                  if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault();
+                    select();
+                  }
+                },
+              };
+              if (kind.includes("bed")) {
+                return (
+                  <g key={String(item.equipment_id)} {...accessibility}>
+                    <path d={`M${position.x + 28} ${position.y + 8} Q${position.x + 52} ${position.y - 3} ${position.x + 76} ${position.y + 8} V${position.y + 58} Q${position.x + 52} ${position.y + 69} ${position.x + 28} ${position.y + 58} Z`} />
+                    <ellipse cx={position.x + 52} cy={position.y + 8} rx="24" ry="8" />
+                    <ellipse cx={position.x + 52} cy={position.y + 58} rx="24" ry="8" />
+                    {[18, 30, 42, 54].map((offset) => (
+                      <path key={offset} d={`M${position.x + 30} ${position.y + offset} H${position.x + 62}`} />
+                    ))}
+                  </g>
+                );
+              }
+              if (/blower|fan|compress/.test(kind)) {
+                return (
+                  <g key={String(item.equipment_id)} {...accessibility}>
+                    <circle cx={position.x + 52} cy={position.y + 34} r="27" />
+                    <circle cx={position.x + 52} cy={position.y + 34} r="8" />
+                    <path d={`M${position.x + 52} ${position.y + 34} L${position.x + 68} ${position.y + 18} M${position.x + 52} ${position.y + 34} L${position.x + 72} ${position.y + 42} M${position.x + 52} ${position.y + 34} L${position.x + 36} ${position.y + 52}`} />
+                  </g>
+                );
+              }
+              if (/heater|cooler|exchanger|reboiler/.test(kind)) {
+                return (
+                  <g key={String(item.equipment_id)} {...accessibility}>
+                    <rect x={position.x + 8} y={position.y + 12} width="88" height="44" rx="22" />
+                    {[20, 32, 44, 56].map((offset) => (
+                      <path key={offset} d={`M${position.x + offset} ${position.y + 16} V${position.y + 52}`} />
+                    ))}
+                  </g>
+                );
+              }
+              if (kind.includes("pump")) {
+                return (
+                  <g key={String(item.equipment_id)} {...accessibility}>
+                    <circle cx={position.x + 52} cy={position.y + 34} r="26" />
+                    <path d={`M${position.x + 52} ${position.y + 34} L${position.x + 52} ${position.y + 10} L${position.x + 74} ${position.y + 34} Z`} />
+                  </g>
+                );
+              }
+              if (/separator|vessel|tank|column|absorber|stripper|desorber/.test(kind)) {
+                return (
+                  <g key={String(item.equipment_id)} {...accessibility}>
+                    <rect x={position.x + 30} y={position.y + 8} width="44" height="52" rx="18" />
+                    <ellipse cx={position.x + 52} cy={position.y + 8} rx="22" ry="8" />
+                    <ellipse cx={position.x + 52} cy={position.y + 60} rx="22" ry="8" />
+                    <path d={`M${position.x + 52} ${position.y + 8} V${position.y - 2} M${position.x + 52} ${position.y + 60} V${position.y + 70}`} />
+                  </g>
+                );
+              }
+              return (
+                <g key={String(item.equipment_id)} {...accessibility}>
+                  <rect x={position.x + 8} y={position.y + 8} width="88" height="52" rx="8" />
+                </g>
+              );
+            })}
+            {equipment.map((item, index) => {
+              const position = positions[index];
+              return (
+                <g key={`label-${String(item.equipment_id)}`} className="pfd-label" pointerEvents="none">
+                  <text x={position.x + 52} y={position.y + 91} textAnchor="middle">{String(item.tag)}</text>
+                  <text x={position.x + 52} y={position.y + 107} textAnchor="middle">{String(item.service ?? item.equipment_type)}</text>
+                </g>
+              );
+            })}
+          </svg>
+        </div>
+        <aside className="engineering-pfd__properties">
+          {selectedEquipment ? (
+            <>
+              <span>EQUIPMENT RECORD</span>
+              <h3>{String(selectedEquipment.tag)}</h3>
+              <p>{String(selectedEquipment.service ?? selectedEquipment.equipment_type)}</p>
+              <dl>
+                {Object.entries(selectedEquipment).slice(2).map(([key, value]) => (
+                  <div key={key}><dt>{key.replace(/_/g, " ")}</dt><dd>{typeof value === "object" ? JSON.stringify(value) : String(value)}</dd></div>
+                ))}
+              </dl>
+            </>
+          ) : selectedStream ? (
+            <>
+              <span>STREAM RECORD</span>
+              <h3>{String(selectedStream.tag)}</h3>
+              <dl>
+                {Object.entries(selectedStream).map(([key, value]) => (
+                  <div key={key}><dt>{key.replace(/_/g, " ")}</dt><dd>{typeof value === "object" ? JSON.stringify(value) : String(value)}</dd></div>
+                ))}
+              </dl>
+            </>
+          ) : (
+            <>
+              <span>PROCESS SELECTION</span>
+              <h3>Select equipment or stream</h3>
+              <p>Choose a unit in the PFD to inspect persisted sizing, duty, power, and source status.</p>
+              <div className="engineering-pfd__metrics">
+                <span>{equipment.length} equipment</span>
+                <span>{streams.length} streams</span>
+                <span>{connections.length} streams with recorded endpoints</span>
+              </div>
+            </>
+          )}
+        </aside>
+      </div>
+      {streams.length > 0 && (
+        <div className="engineering-pfd__stream-list" aria-label="Persisted process streams">
+          <strong>Persisted streams</strong>
+          {streams.map((stream, index) => (
+            <button
+              type="button"
+              key={String(stream.stream_id ?? index)}
+              className={selectedTag === String(stream.tag) ? "is-active" : ""}
+              onClick={() => setSelectedTag(String(stream.tag ?? ""))}
+            >
+              <span>{String(stream.tag ?? `Stream ${index + 1}`)}</span>
+              <span>{String(stream.name ?? stream.phase ?? "Service not available")}</span>
+              <small>{stream.from_unit_id || stream.to_unit_id ? `${String(stream.from_unit_id ?? "External")} → ${String(stream.to_unit_id ?? "External")}` : "No unit endpoints recorded"}</small>
+            </button>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
 export default function ProcessDesigner({
   projects,
   selectedProjectId,
@@ -214,6 +531,7 @@ export default function ProcessDesigner({
   const [processedVersions, setProcessedVersions] = useState<ProcessedDataset[]>([]);
   const [scenarios, setScenarios] = useState<ProcessScenario[]>([]);
   const [calculationRuns, setCalculationRuns] = useState<CalculationRun[]>([]);
+  const [equationCatalog, setEquationCatalog] = useState<EngineeringEquationRecord[]>([]);
   const [runningCalculation, setRunningCalculation] = useState<string | null>(null);
   const [adsorptionModelJson, setAdsorptionModelJson] = useState("{}");
   const [adsorptionModelResult, setAdsorptionModelResult] = useState<Record<string, unknown> | null>(null);
@@ -261,16 +579,45 @@ export default function ProcessDesigner({
   const [adsorberType, setAdsorberType] = useState("");
   const [cycleMetadata, setCycleMetadata] = useState("{}");
   const [operatingConditions, setOperatingConditions] = useState("{}");
-  const [engineeringAnalysisJson, setEngineeringAnalysisJson] = useState("{}");
+  const [engineeringAnalysisJsons, setEngineeringAnalysisJsons] = useState<Record<string, string>>({});
   const [scenarioName, setScenarioName] = useState("");
   const [scenarioNotes, setScenarioNotes] = useState("");
   const [compareIds, setCompareIds] = useState<string[]>([]);
+  const [engineeringComparison, setEngineeringComparison] =
+    useState<ScenarioComparisonResult | null>(null);
+  const [engineeringComparisonError, setEngineeringComparisonError] =
+    useState<string | null>(null);
+  const [technologyScreening, setTechnologyScreening] =
+    useState<ProjectTechnologyScreening | null>(null);
+  const [technologyScreeningLoading, setTechnologyScreeningLoading] = useState(false);
+  const [technologyScreeningError, setTechnologyScreeningError] = useState<string | null>(null);
+  const [engineeringModelRuns, setEngineeringModelRuns] = useState<EngineeringModelRun[]>([]);
+  const [processSynthesis, setProcessSynthesis] = useState<ProcessSynthesisRun | null>(null);
+  const [processSynthesisLoading, setProcessSynthesisLoading] = useState(false);
+  const [processSynthesisError, setProcessSynthesisError] = useState<string | null>(null);
+  const [generationResult, setGenerationResult] = useState<GeneratedScenarioBatch | null>(null);
+  const [generatingScenarios, setGeneratingScenarios] = useState(false);
   const [renameValues, setRenameValues] = useState<Record<string, string>>({});
   const [reviewNotes, setReviewNotes] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
+  const [loadedProjectId, setLoadedProjectId] = useState<string | null>(null);
   const [savingAction, setSavingAction] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    listEngineeringEquations()
+      .then((records) => {
+        if (active) setEquationCatalog(records);
+      })
+      .catch((loadError: unknown) => {
+        if (active) setError(getApiErrorMessage(loadError));
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const hasUnsavedInputs = useMemo(() => {
     const textDrafts = [
@@ -322,7 +669,9 @@ export default function ProcessDesigner({
       (parameterConditions.trim() !== "{}" && parameterConditions.trim() !== "") ||
       (cycleMetadata.trim() !== "{}" && cycleMetadata.trim() !== "") ||
       (operatingConditions.trim() !== "{}" && operatingConditions.trim() !== "")
-      || (engineeringAnalysisJson.trim() !== "{}" && engineeringAnalysisJson.trim() !== "")
+      || Object.values(engineeringAnalysisJsons).some(
+        (value) => value.trim() !== "{}" && value.trim() !== "",
+      )
     );
   }, [
     adsorberType,
@@ -332,7 +681,7 @@ export default function ProcessDesigner({
     componentDraft,
     conditionDraft,
     cycleMetadata,
-    engineeringAnalysisJson,
+    engineeringAnalysisJsons,
     importStreamName,
     operatingConditions,
     parameterBasis,
@@ -386,7 +735,9 @@ export default function ProcessDesigner({
   }, [onSelectProject, projects, selectedProjectId]);
 
   useEffect(() => {
+    setLoadedProjectId(null);
     if (!selectedProject) {
+      setLoading(false);
       setSources([]);
       setGasStreams([]);
       setReferenceCases([]);
@@ -394,11 +745,25 @@ export default function ProcessDesigner({
       setMaterials([]);
       setDatasets([]);
       setScenarios([]);
+      setCalculationRuns([]);
       setTechnologies([]);
       setIndustries([]);
       return;
     }
     let active = true;
+    setSources([]);
+    setGasStreams([]);
+    setReferenceCases([]);
+    setConfigurations([]);
+    setMaterials([]);
+    setDatasets([]);
+    setScenarios([]);
+    setCalculationRuns([]);
+    setSourceId("");
+    setGasStreamId("");
+    setReferenceCaseId("");
+    setConfigurationId("");
+    setMaterialId("");
     setLoading(true);
     setError(null);
     setNotice(null);
@@ -436,6 +801,7 @@ export default function ProcessDesigner({
           setMaterials(materialRows);
           setDatasets(datasetRows);
           setScenarios(scenarioRows);
+          setLoadedProjectId(selectedProject);
           setTechnologyCode((current) =>
             technologyRows.some((item) => item.code === current) ? current : "",
           );
@@ -482,9 +848,166 @@ export default function ProcessDesigner({
     [processedDatasetId, processedVersions],
   );
   const comparisonScenarios = useMemo(
-    () => scenarios.filter((scenario) => compareIds.includes(scenario.id)),
-    [compareIds, scenarios],
+    () => scenarios.filter(
+      (scenario) => scenario.project_id === selectedProject && compareIds.includes(scenario.id),
+    ),
+    [compareIds, scenarios, selectedProject],
   );
+  const projectDataReady =
+    Boolean(selectedProject) &&
+    selectedProject === selectedProjectId &&
+    loadedProjectId === selectedProject &&
+    projects.some((project) => project.id === selectedProject);
+  const activeProcessData = projectDataReady
+    ? selectActiveProcessData({
+        projectId: selectedProject,
+        scenarioId: activeScenarioId,
+        scenarios,
+        sources,
+        gasStreams,
+        configurations,
+        materials,
+        runs: calculationRuns,
+      })
+    : {
+        scenario: null,
+        source: null,
+        gasStream: null,
+        configuration: null,
+        material: null,
+        runs: [],
+      };
+  const activeScenario = activeProcessData.scenario;
+  const activeScenarioStream = activeProcessData.gasStream;
+  const activeScenarioConfiguration = activeProcessData.configuration;
+  const activeScenarioSource = activeProcessData.source;
+  const activeScenarioMaterial = activeProcessData.material;
+
+  useEffect(() => {
+    if (!projectDataReady) {
+      setTechnologyScreening(null);
+      setGenerationResult(null);
+      setTechnologyScreeningError(null);
+      setTechnologyScreeningLoading(false);
+      return;
+    }
+    let active = true;
+    setTechnologyScreening(null);
+    setTechnologyScreeningError(null);
+    setTechnologyScreeningLoading(true);
+    void runProjectTechnologyScreening(selectedProject, activeScenario?.id ?? null)
+      .then((result) => {
+        if (active) setTechnologyScreening(result);
+      })
+      .catch((requestError: unknown) => {
+        if (active) setTechnologyScreeningError(getApiErrorMessage(requestError));
+      })
+      .finally(() => {
+        if (active) setTechnologyScreeningLoading(false);
+      });
+    void listEngineeringModelRuns(selectedProject, activeScenario?.id ?? null)
+      .then((runs) => {
+        if (active) setEngineeringModelRuns(runs);
+      })
+      .catch(() => {
+        if (active) setEngineeringModelRuns([]);
+      });
+    if (activeScenario) {
+      setProcessSynthesisLoading(true);
+      setProcessSynthesisError(null);
+      void getProcessSynthesis(selectedProject, activeScenario.id)
+        .then((result) => {
+          if (active) setProcessSynthesis(result);
+        })
+        .catch(() => {
+          if (active) {
+            setProcessSynthesis(null);
+          }
+        })
+        .finally(() => {
+          if (active) setProcessSynthesisLoading(false);
+        });
+    } else {
+      setProcessSynthesis(null);
+      setProcessSynthesisLoading(false);
+    }
+    return () => {
+      active = false;
+    };
+  }, [activeScenario?.id, projectDataReady, selectedProject]);
+
+  useEffect(() => {
+    if (!activeScenario) return;
+    setIndustryCode(activeScenario.industry_code);
+    setSourceId(activeScenario.source_id ?? "");
+    setGasStreamId(activeScenario.gas_stream_id ?? "");
+    setReferenceCaseId(activeScenario.literature_case_id ?? "");
+    setTechnologyCode(activeScenario.technology_code);
+    setConfigurationId(activeScenario.configuration_id ?? "");
+    setMaterialId(activeScenario.material_id ?? "");
+  }, [activeScenario?.id]);
+
+  function analysisJsonFor(scenario: ProcessScenario): string {
+    return engineeringAnalysisJsons[scenario.id] ??
+      JSON.stringify(scenario.input_snapshot.analysis_inputs ?? {}, null, 2);
+  }
+
+  useEffect(() => {
+    if (
+      !selectedProject ||
+      scenarios.some((scenario) => scenario.project_id !== selectedProject)
+    ) {
+      setCalculationRuns([]);
+      return;
+    }
+    if (scenarios.length === 0) {
+      setCalculationRuns([]);
+      return;
+    }
+    let active = true;
+    Promise.all(
+      scenarios.map((scenario) =>
+        listEngineeringCalculations(selectedProject, scenario.id),
+      ),
+    )
+      .then((runGroups) => {
+        if (active) setCalculationRuns(runGroups.flat());
+      })
+      .catch((loadError: unknown) => {
+        if (active) setError(getApiErrorMessage(loadError));
+      });
+    return () => {
+      active = false;
+    };
+  }, [scenarios, selectedProject]);
+
+  useEffect(() => {
+    if (
+      !selectedProject ||
+      comparisonScenarios.length < 2 ||
+      comparisonScenarios.some((scenario) => scenario.project_id !== selectedProject)
+    ) {
+      setEngineeringComparison(null);
+      setEngineeringComparisonError(null);
+      return;
+    }
+    let active = true;
+    setEngineeringComparison(null);
+    setEngineeringComparisonError(null);
+    compareProcessScenarios(
+      selectedProject,
+      comparisonScenarios.map((scenario) => scenario.id),
+    )
+      .then((result) => {
+        if (active) setEngineeringComparison(result);
+      })
+      .catch((comparisonError: unknown) => {
+        if (active) setEngineeringComparisonError(getApiErrorMessage(comparisonError));
+      });
+    return () => {
+      active = false;
+    };
+  }, [comparisonScenarios, selectedProject]);
 
   async function reloadProjectData() {
     if (!selectedProject) return;
@@ -515,6 +1038,27 @@ export default function ProcessDesigner({
     setMaterials(materialRows);
     setDatasets(datasetRows);
     setScenarios(scenarioRows);
+  }
+
+  async function generateAndEvaluateScenarios() {
+    if (!selectedProject || !projectDataReady) return;
+    setGeneratingScenarios(true);
+    setTechnologyScreeningError(null);
+    setGenerationResult(null);
+    try {
+      const result = await generateProjectScenarios(
+        selectedProject,
+        activeScenario?.id ?? null,
+      );
+      setGenerationResult(result);
+      await reloadProjectData();
+      const firstCreated = result.created[0]?.scenario;
+      if (firstCreated) onSelectActiveScenario(selectedProject, firstCreated.id);
+    } catch (requestError) {
+      setTechnologyScreeningError(getApiErrorMessage(requestError));
+    } finally {
+      setGeneratingScenarios(false);
+    }
   }
 
   async function runAction(action: string, operation: () => Promise<void>) {
@@ -941,13 +1485,17 @@ export default function ProcessDesigner({
     setError(null);
     try {
       let analysisInputs: Record<string, unknown>;
-      try {
-        analysisInputs = JSON.parse(engineeringAnalysisJson);
-        if (analysisInputs === null || Array.isArray(analysisInputs) || typeof analysisInputs !== "object") {
-          throw new Error("Engineering analysis inputs must be a JSON object.");
+      if (calculationType === "industrial_case") {
+        analysisInputs = {};
+      } else {
+        try {
+          analysisInputs = JSON.parse(analysisJsonFor(scenario));
+          if (analysisInputs === null || Array.isArray(analysisInputs) || typeof analysisInputs !== "object") {
+            throw new Error("Engineering analysis inputs must be a JSON object.");
+          }
+        } catch (parseError) {
+          throw parseError instanceof Error ? parseError : new Error("Invalid engineering analysis JSON.");
         }
-      } catch (parseError) {
-        throw parseError instanceof Error ? parseError : new Error("Invalid engineering analysis JSON.");
       }
       await runEngineeringCalculation(selectedProject, scenario.id, calculationType, analysisInputs);
       const runs = await listEngineeringCalculations(selectedProject, scenario.id);
@@ -964,6 +1512,61 @@ export default function ProcessDesigner({
       setError(getApiErrorMessage(calculationError));
     } finally {
       setRunningCalculation(null);
+    }
+  }
+
+  async function generateSynthesis(scenario: ProcessScenario) {
+    if (!selectedProject) return;
+    setProcessSynthesisLoading(true);
+    setProcessSynthesisError(null);
+    setError(null);
+    try {
+      const result = await generateProcessSynthesis(selectedProject, scenario.id);
+      setProcessSynthesis(result);
+      setNotice("Process synthesis generated from the latest compatible engineering model run.");
+    } catch (requestError) {
+      setProcessSynthesisError(getApiErrorMessage(requestError));
+      setError(getApiErrorMessage(requestError));
+    } finally {
+      setProcessSynthesisLoading(false);
+    }
+  }
+
+  async function saveScenarioAnalysisInputs(scenario: ProcessScenario) {
+    if (!selectedProject) return;
+    let analysisInputs: Record<string, unknown>;
+    try {
+      const parsed = JSON.parse(analysisJsonFor(scenario));
+      if (parsed === null || Array.isArray(parsed) || typeof parsed !== "object") {
+        throw new Error("Engineering analysis inputs must be a JSON object.");
+      }
+      analysisInputs = parsed as Record<string, unknown>;
+    } catch (parseError) {
+      setError(parseError instanceof Error ? parseError.message : "Invalid engineering analysis JSON.");
+      return;
+    }
+    setSavingAction(`analysis-inputs-${scenario.id}`);
+    setError(null);
+    try {
+      const updated = await saveProcessScenarioAnalysisInputs(
+        selectedProject,
+        scenario.id,
+        scenario.name,
+        analysisInputs,
+      );
+      setScenarios((current) =>
+        current.map((item) => item.id === updated.id ? updated : item),
+      );
+      setEngineeringAnalysisJsons((current) => {
+        const next = { ...current };
+        delete next[scenario.id];
+        return next;
+      });
+      setNotice(`Engineering analysis inputs saved to ${scenario.name}.`);
+    } catch (saveError) {
+      setError(getApiErrorMessage(saveError));
+    } finally {
+      setSavingAction(null);
     }
   }
 
@@ -1014,14 +1617,19 @@ export default function ProcessDesigner({
 
   return (
     <div className="process-designer">
-      <section className="process-hero">
+      <PersistedProcessPFD synthesis={processSynthesis} />
+      <details className="process-advanced-settings">
+        <summary>Advanced Settings · Process inputs, assumptions and configuration</summary>
+      <div className="process-advanced-settings__body">
+      <div className="process-hero advanced-settings__group">
+        <div className="process-hero__body">
         <div>
-          <div className="process-kicker">PROJECT INPUTS · TRACEABLE SCENARIOS</div>
+          <div className="process-kicker">PROJECT PROCESS DESIGN · TRACEABLE SCENARIOS</div>
           <h2>Process Designer</h2>
           <p>
-            Organize industrial sources, gas streams, evidence, materials, and
-            process configurations. This workspace records inputs; it does not
-            calculate capture performance.
+            Review the selected project’s process basis, scenario-linked flow
+            diagram, equipment records, and persisted engineering calculations.
+            Unavailable data is identified rather than inferred.
           </p>
         </div>
         <label className="process-field engineering-analysis-input">
@@ -1052,9 +1660,37 @@ export default function ProcessDesigner({
         )}
         <div className="process-hero__badge">
           <span aria-hidden="true" />
-          INPUTS ONLY
+          SCENARIO WORKSPACE
         </div>
-      </section>
+        </div>
+      </div>
+
+      <details className="engineering-run">
+        <summary>Scientific equation catalog ({equationCatalog.length})</summary>
+        {equationCatalog.map((equation) => (
+          <details className="engineering-equation" key={`${equation.equation_id}:${equation.version}`}>
+            <summary>{equation.name} · {equation.equation_id}</summary>
+            <p><strong>Formula:</strong> {equation.formula}</p>
+            <p><strong>Purpose:</strong> {equation.engineering_purpose}</p>
+            <p><strong>Variables:</strong> {equation.variables.map((variable) => `${variable.symbol} (${variable.unit}): ${variable.definition}`).join("; ")}</p>
+            <p><strong>Inputs:</strong> {equation.required_inputs.map((input) => `${input.name} (${input.unit})`).join("; ")}</p>
+            <p><strong>Outputs:</strong> {equation.calculated_outputs.map((output) => `${output.name} (${output.unit})`).join("; ")}</p>
+            <p><strong>Applicability:</strong> {equation.applicable_technology.join(", ")}</p>
+            <p><strong>Workflow:</strong> {equation.workflow_stages.join("; ")}</p>
+            <p><strong>Assumptions:</strong> {equation.assumptions.join("; ")}</p>
+            <p><strong>Validity:</strong> {Object.entries(equation.validity_range).map(([key, value]) => `${key}: ${value}`).join("; ")}</p>
+            <p><strong>Limitations:</strong> {equation.limitations.join("; ")}</p>
+            <p><strong>Implementation:</strong> {equation.implementation_path} · {equation.implementation_function}</p>
+            <p><strong>Verification:</strong> {equation.validation_status.join(", ")}</p>
+            {equation.sources.map((source) => (
+              <p key={`${equation.equation_id}:${source.source_id}`}>
+                <a href={source.url} target="_blank" rel="noreferrer">{source.title}</a>
+                {" "}({source.publication_year}), {source.source_location}.
+              </p>
+            ))}
+          </details>
+        ))}
+      </details>
 
       <div className="process-toolbar">
         <label className="process-field process-field--project">
@@ -1075,6 +1711,7 @@ export default function ProcessDesigner({
                 onUnsavedChangesChange("process-designer", false);
               }
               setSelectedProject(nextProject);
+              setLoadedProjectId(null);
               setIndustryCode("");
               setTechnologyCode("");
               setSourceId("");
@@ -1113,6 +1750,24 @@ export default function ProcessDesigner({
             ))}
           </select>
         </label>
+        <label className="process-field process-field--scenario">
+          <span>Active scenario</span>
+          <select
+            aria-label="Active process scenario"
+            value={activeScenario?.id ?? ""}
+            disabled={!projectDataReady || scenarios.length === 0}
+            onChange={(event) =>
+              onSelectActiveScenario(selectedProject, event.target.value || null)
+            }
+          >
+            <option value="">Select a saved scenario</option>
+            {scenarios
+              .filter((scenario) => scenario.project_id === selectedProject)
+              .map((scenario) => (
+                <option key={scenario.id} value={scenario.id}>{scenario.name}</option>
+              ))}
+          </select>
+        </label>
         <div className="process-toolbar__meta">
           <span>{sources.length} sources</span>
           <span>{gasStreams.length} gas streams</span>
@@ -1120,9 +1775,296 @@ export default function ProcessDesigner({
         </div>
       </div>
 
+      <ProjectEngineeringBasis projectId={selectedProject || null} />
+
       {error && <div className="process-alert process-alert--error" role="alert">{error}</div>}
       {notice && <div className="process-alert process-alert--notice" role="status">{notice}</div>}
-      {loading && <div className="process-loading" role="status">Loading project process data…</div>}
+      {(loading || (!error && !projectDataReady)) && (
+        <div className="process-loading" role="status">Loading selected project process data…</div>
+      )}
+      {activeScenario && (
+        <section className="process-card process-card--wide" aria-labelledby="active-scenario-data-heading">
+          <div className="process-card__heading">
+            <div>
+              <h3 id="active-scenario-data-heading">Active scenario project data</h3>
+              <p>
+                Persisted project inputs are selected below. Original units and workbook provenance
+                remain attached; missing and unverified values are not inferred.
+              </p>
+            </div>
+          </div>
+          {activeScenarioSource && (
+            <div className="workbook-import-table-wrap">
+              <table className="workbook-import-table">
+                <thead><tr><th>Imported plant input</th><th>Value and unit</th><th>Source</th></tr></thead>
+                <tbody>
+                  {Object.entries(activeScenarioSource.metadata_values).map(([key, measurement]) => {
+                    return (
+                      <tr key={key}>
+                        <td>{key.replace(/_/g, " ")}</td>
+                        <td>{measurementText(measurement)}</td>
+                        <td>{measurementSource(measurement)}</td>
+                      </tr>
+                    );
+                  })}
+                  {activeScenarioStream?.components.map((component) => (
+                    <tr key={component.component_code}>
+                      <td>{component.component_code.toUpperCase()} composition ({activeScenarioStream.composition_basis})</td>
+                      <td>{measurementText(component)}</td>
+                      <td>{measurementSource(component)}</td>
+                    </tr>
+                  ))}
+                  {activeScenarioStream && (
+                    <tr>
+                      <td>Flue-gas flow</td>
+                      <td>{measurementText(activeScenarioStream.conditions.gas_flow_rate)}</td>
+                      <td>{measurementSource(activeScenarioStream.conditions.gas_flow_rate)}</td>
+                    </tr>
+                  )}
+                  {activeScenarioMaterial && (
+                    <tr>
+                      <td>Adsorbent</td>
+                      <td>{activeScenarioMaterial.name} · {activeScenarioMaterial.properties.length} properties</td>
+                      <td>{activeScenarioMaterial.source_reference ?? "Source not stated"}</td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {activeScenario.validation_report.missing_inputs.length > 0 && (
+            <p className="process-helper">
+              Requires attention: {activeScenario.validation_report.missing_inputs.join(", ")}
+            </p>
+          )}
+        </section>
+      )}
+
+      <section className="process-card process-card--wide" aria-labelledby="technology-screening-heading">
+        <div className="process-card__heading process-card__heading--actions">
+          <div>
+            <h3 id="technology-screening-heading">Technology screening & scenario generation</h3>
+            <p>
+              Options are checked against this project's persisted gas stream and the source workbook.
+              Reference rows remain distinct from plant inputs and retain their review status.
+            </p>
+          </div>
+          <button
+            className="button button--primary"
+            type="button"
+            onClick={() => void generateAndEvaluateScenarios()}
+            disabled={
+              !projectDataReady ||
+              technologyScreeningLoading ||
+              generatingScenarios ||
+              !technologyScreening?.candidates.length
+            }
+          >
+            {generatingScenarios ? "Generating & evaluating…" : "Generate & evaluate candidate scenarios"}
+          </button>
+        </div>
+        {technologyScreeningLoading ? (
+          <div className="pipeline-empty" role="status">Screening the selected project's persisted gas stream…</div>
+        ) : technologyScreeningError ? (
+          <div className="process-alert process-alert--error" role="alert">{technologyScreeningError}</div>
+        ) : !technologyScreening ? (
+          <div className="pipeline-empty">Select a project to load its technology screening.</div>
+        ) : technologyScreening.candidates.length === 0 &&
+          technologyScreening.major_retrofit_alternatives.length === 0 &&
+          technologyScreening.out_of_scope_alternatives.length === 0 ? (
+          <div className="pipeline-empty">
+            No current technology reference rows are available. No candidate scenarios were generated.
+          </div>
+        ) : (
+          <>
+            <p className="process-helper">
+              Persisted assessment {technologyScreening.screening_run_id} · basis revision{" "}
+              {technologyScreening.basis_revision} · {technologyScreening.created_at}
+              {technologyScreening.stale
+                ? ` · STALE: ${technologyScreening.stale_reason ?? "inputs changed"}`
+                : " · current"}
+            </p>
+            <div className="process-alert">
+              Ranking: {technologyScreening.ranking.status.replace(/_/g, " ")}.{" "}
+              {technologyScreening.ranking.reason}
+            </div>
+            <div className="technology-screening-list">
+              {technologyScreening.candidates.map((candidate) => (
+                <article className="technology-screening-candidate" key={candidate.reference_record_id}>
+                  <div className="engineering-run__heading">
+                    <strong>{candidate.name}</strong>
+                    <span className={`process-status ${candidate.feasibility_status === "unsuitable" || candidate.feasibility_status === "insufficient_data" ? "process-status--blocked" : candidate.feasibility_status === "suitable" ? "process-status--ready" : "process-status--conditional"}`}>
+                      {candidate.feasibility_status.replace(/_/g, " ")}
+                    </span>
+                  </div>
+                  <p>
+                    {candidate.capture_type ?? "Capture type not stated"} · {candidate.feed_scope ?? "Feed scope not stated"}
+                    {" · "}Application: {candidate.capture_application.replace(/_/g, " ")}
+                  </p>
+                  <ul>
+                    {candidate.reason.map((reason) => <li key={reason}>{reason}</li>)}
+                    {candidate.missing_information.map((missing) => <li key={missing}>Missing: {missing}</li>)}
+                  </ul>
+                  <details>
+                    <summary>Feasibility constraints and ranking evidence</summary>
+                    <ul>
+                      {candidate.constraints.map((constraint) => (
+                        <li key={constraint.criterion}>
+                          {constraint.criterion}: {constraint.status}
+                          {constraint.mandatory ? " (mandatory)" : " (informational)"}
+                          {" · observed: "}
+                          {constraint.observed === null ? "unavailable" : JSON.stringify(constraint.observed)}
+                          {" · reference: "}
+                          {constraint.reference === null ? "not stated" : JSON.stringify(constraint.reference)}
+                        </li>
+                      ))}
+                    </ul>
+                    <p>{candidate.ranking.reason}</p>
+                    <p>Material assessment: {candidate.material_selection.reason}</p>
+                    <p>Process model: {candidate.technology_process_model.reason}</p>
+                    {candidate.technology_process_model.model_id &&
+                      engineeringModelRuns
+                        .filter((run) => run.model_id === candidate.technology_process_model.model_id)
+                        .slice(0, 1)
+                        .map((run) => (
+                          <div className="process-alert" key={run.run_id}>
+                            <strong>Persisted model result:</strong> {run.status.replace(/_/g, " ")}
+                            {run.is_stale ? " · stale" : " · current"}
+                            {" · "}CO2 captured: {
+                              typeof run.outputs.co2_captured_molar_flow_kmol_s === "number"
+                                ? `${run.outputs.co2_captured_molar_flow_kmol_s} kmol/s`
+                                : "not calculated"
+                            }
+                            {run.missing_inputs.length > 0 && (
+                              <span> · Missing: {run.missing_inputs.join(", ")}</span>
+                            )}
+                          </div>
+                        ))}
+                  </details>
+                  <small>
+                    {candidate.reference.source_filename} · {candidate.reference.worksheet_name} row {candidate.reference.source_row_number} · review: {candidate.review_status}
+                  </small>
+                  {candidate.material_reference_candidates.length > 0 && (
+                    <small>
+                      Name-matched reference material: {candidate.material_reference_candidates
+                        .map((material) => `${material.name} (${material.review_status.replace(/_/g, " ")})`)
+                        .join(", ")}. Material reference is not used as a project input.
+                    </small>
+                  )}
+                </article>
+              ))}
+            </div>
+            {technologyScreening.missing_information.map((missing) => (
+              <p className="process-helper" key={missing}>Missing: {missing}</p>
+            ))}
+            <ul className="process-helper">
+              {technologyScreening.limitations.map((limitation) => <li key={limitation}>{limitation}</li>)}
+            </ul>
+            {technologyScreening.major_retrofit_alternatives.length > 0 && (
+              <section aria-labelledby="major-retrofit-alternatives-heading">
+                <h4 id="major-retrofit-alternatives-heading">
+                  Major Retrofit / Plant Modification Alternatives
+                </h4>
+                <p className="process-helper">
+                  These alternatives are not included in the post-combustion retrofit set or its ranking.
+                </p>
+                <div className="technology-screening-list">
+                  {technologyScreening.major_retrofit_alternatives.map((candidate) => (
+                    <article
+                      className="technology-screening-candidate"
+                      key={candidate.reference_record_id}
+                    >
+                      <div className="engineering-run__heading">
+                        <strong>{candidate.name}</strong>
+                        <span className="process-status process-status--conditional">
+                          major retrofit required
+                        </span>
+                      </div>
+                      <p>{candidate.capture_type ?? "Capture type not stated"}</p>
+                      <ul>
+                        {candidate.reason.map((reason) => <li key={reason}>{reason}</li>)}
+                        {candidate.missing_information.map((missing) => (
+                          <li key={missing}>Missing: {missing}</li>
+                        ))}
+                      </ul>
+                      <small>
+                        {candidate.reference.source_filename} · {candidate.reference.worksheet_name} row{" "}
+                        {candidate.reference.source_row_number} · review: {candidate.review_status}
+                      </small>
+                    </article>
+                  ))}
+                </div>
+              </section>
+            )}
+            {technologyScreening.out_of_scope_alternatives.length > 0 && (
+              <section aria-labelledby="out-of-scope-alternatives-heading">
+                <h4 id="out-of-scope-alternatives-heading">
+                  Outside the Primary Post-combustion Retrofit Scope
+                </h4>
+                <p className="process-helper">
+                  These options are shown for traceability but are not compared or used to
+                  generate primary retrofit scenarios.
+                </p>
+                <div className="technology-screening-list">
+                  {technologyScreening.out_of_scope_alternatives.map((candidate) => (
+                    <article
+                      className="technology-screening-candidate"
+                      key={candidate.reference_record_id}
+                    >
+                      <div className="engineering-run__heading">
+                        <strong>{candidate.name}</strong>
+                        <span className="process-status process-status--blocked">
+                          outside primary scope
+                        </span>
+                      </div>
+                      <p>
+                        {candidate.capture_type ?? "Capture type not stated"} ·{" "}
+                        {candidate.feed_scope ?? "Feed scope not stated"}
+                      </p>
+                      <ul>
+                        {candidate.reason.map((reason) => <li key={reason}>{reason}</li>)}
+                        {candidate.missing_information.map((missing) => (
+                          <li key={missing}>Missing: {missing}</li>
+                        ))}
+                      </ul>
+                      <small>
+                        {candidate.reference.source_filename} · {candidate.reference.worksheet_name} row{" "}
+                        {candidate.reference.source_row_number} · review: {candidate.review_status}
+                      </small>
+                    </article>
+                  ))}
+                </div>
+              </section>
+            )}
+          </>
+        )}
+        {generationResult && (
+          <div className="process-generation-result" role="status">
+            <strong>
+              {generationResult.created_count} new scenarios generated; {generationResult.existing_count} already existed.
+            </strong>
+            {generationResult.created.map(({ scenario, evaluations }) => (
+              <article key={scenario.id}>
+                <h4>{scenario.name}</h4>
+                <p>Each calculation below was run through the existing service and persisted with its actual readiness state.</p>
+                <ul>
+                  {evaluations.map((evaluation) => (
+                    <li key={evaluation.calculation_type}>
+                      {evaluation.calculation_type.replace(/_/g, " ")}: {evaluation.status}
+                      {evaluation.missing_inputs.length > 0 && ` · missing ${evaluation.missing_inputs.join(", ")}`}
+                    </li>
+                  ))}
+                </ul>
+              </article>
+            ))}
+            {generationResult.excluded.map((candidate) => (
+              <p key={candidate.reference_record_id}>
+                Excluded {candidate.name}: {candidate.reason.join(" ")}
+              </p>
+            ))}
+          </div>
+        )}
+      </section>
 
       <div className="process-workflow">
         <section className="process-card" aria-labelledby="process-source-heading">
@@ -1130,7 +2072,7 @@ export default function ProcessDesigner({
             <span className="process-step">01</span>
             <div>
               <h3 id="process-source-heading">Emission source</h3>
-              <p>Define one or more sources for this industry. No plant defaults are prefilled.</p>
+              <p>Review the active scenario’s imported source above, or add another project-owned source.</p>
             </div>
           </div>
           <form className="process-form" onSubmit={submitSource}>
@@ -1553,6 +2495,21 @@ export default function ProcessDesigner({
               ))}
             </select>
           </label>
+          <TechnologySelectionVisualizations
+            technologies={technologies}
+            selectedTechnologyCode={technologyCode}
+            comparison={engineeringComparison}
+            gasStream={
+              activeScenarioStream
+              ?? gasStreams.find((stream) => stream.id === gasStreamId)
+              ?? null
+            }
+          />
+          {engineeringComparisonError && (
+            <div className="process-error" role="alert">
+              Technology comparison could not be loaded: {engineeringComparisonError}
+            </div>
+          )}
         </section>
 
         <section className="process-card" aria-labelledby="process-material-heading">
@@ -1623,9 +2580,10 @@ export default function ProcessDesigner({
           <div className="process-limit-note">
             <strong>Scientific boundary</strong>
             <p>
-              Phase 3 predictive modeling remains not approved pending source
-              verification and target definition. This page does not calculate
-              capture, energy, emissions, economics, or optimization outputs.
+              No prediction model is used. Process results shown here come only
+              from persisted engineering calculation runs; a result remains
+              unavailable until its backend calculation is run with sufficient
+              inputs. Time-resolved process profiles are not inferred.
             </p>
           </div>
           <div className="process-scenarios">
@@ -1683,13 +2641,29 @@ export default function ProcessDesigner({
                       <label className="process-field engineering-analysis-input">
                         <span>Traceable engineering analysis inputs (JSON)</span>
                         <textarea
-                          value={engineeringAnalysisJson}
-                          onChange={(event) => setEngineeringAnalysisJson(event.target.value)}
+                          value={analysisJsonFor(scenario)}
+                          onChange={(event) => setEngineeringAnalysisJsons((current) => ({
+                            ...current,
+                            [scenario.id]: event.target.value,
+                          }))}
                           aria-label={`Engineering analysis inputs for ${scenario.name}`}
                         />
+                        <small>
+                          For Nm3/h, include the confirmed flow_reference_temperature and
+                          flow_reference_pressure here. Save them to this scenario so
+                          engineering and Phase 3 calculations use the same explicit basis.
+                        </small>
                       </label>
+                      <button
+                        className="button button--secondary"
+                        type="button"
+                        disabled={savingAction === `analysis-inputs-${scenario.id}`}
+                        onClick={() => void saveScenarioAnalysisInputs(scenario)}
+                      >
+                        {savingAction === `analysis-inputs-${scenario.id}` ? "Saving…" : "Save analysis inputs"}
+                      </button>
                       <div className="engineering-actions" aria-label={`Engineering calculations for ${scenario.name}`}>
-                        {(["process_chain", "process_basis", "process_run", "mass_balance", "co2_capture", "adsorption_cycle", "regeneration_cycle", "adsorbent_degradation", "energy_balance", "equipment_sizing"] as EngineeringCalculationType[]).map((calculationType) => (
+                        {(["industrial_case", "process_chain", "process_basis", "process_run", "mass_balance", "molar_balance", "co2_capture", "adsorption_cycle", "regeneration_cycle", "adsorbent_degradation", "energy_balance", "equipment_sizing"] as EngineeringCalculationType[]).map((calculationType) => (
                           <button
                             className="button button--secondary"
                             type="button"
@@ -1697,11 +2671,52 @@ export default function ProcessDesigner({
                             disabled={runningCalculation === `${scenario.id}:${calculationType}`}
                             onClick={() => void runCalculation(scenario, calculationType)}
                           >
-                            {runningCalculation === `${scenario.id}:${calculationType}` ? "Running…" : calculationType.replace(/_/g, " ")}
+                            {runningCalculation === `${scenario.id}:${calculationType}` ? "Running…" : calculationType === "industrial_case" ? "Excel cement benchmark" : calculationType.replace(/_/g, " ")}
                           </button>
                         ))}
                       </div>
+                      {activeScenarioId === scenario.id && (
+                        <div className="engineering-actions" aria-label={`Process synthesis for ${scenario.name}`}>
+                          <button
+                            className="button button--primary"
+                            type="button"
+                            disabled={processSynthesisLoading}
+                            onClick={() => void generateSynthesis(scenario)}
+                          >
+                            {processSynthesisLoading ? "Synthesizing…" : "Generate process synthesis"}
+                          </button>
+                        </div>
+                      )}
                     </div>
+                    {activeScenarioId === scenario.id && processSynthesisLoading ? (
+                      <p className="process-helper">Loading persisted process synthesis…</p>
+                    ) : null}
+                    {activeScenarioId === scenario.id && processSynthesisError ? (
+                      <div className="process-alert process-alert--error" role="alert">{processSynthesisError}</div>
+                    ) : null}
+                    {activeScenarioId === scenario.id && processSynthesis ? (
+                      <div className="engineering-run" aria-label="Persisted process synthesis">
+                        <div className="engineering-run__heading">
+                          <strong>Generated process topology</strong>
+                          <span className={`process-status ${processSynthesis.status === "ready" ? "process-status--ready" : "process-status--blocked"}`}>
+                            {processSynthesis.status.replace(/_/g, " ").toUpperCase()}
+                          </span>
+                        </div>
+                        <p><strong>Unit operations:</strong> {processSynthesis.unit_operations.map((item) => String(item.tag)).join(", ") || "None"}</p>
+                        <p><strong>Streams:</strong> {processSynthesis.streams.map((item) => String(item.tag)).join(", ") || "None"}</p>
+                        <p><strong>Equipment:</strong> {processSynthesis.equipment.map((item) => String(item.tag)).join(", ") || "None"}</p>
+                        <p><strong>Balance:</strong> {String(processSynthesis.balance_status.status ?? "not_reported")}</p>
+                        {processSynthesis.missing_inputs.length > 0 && (
+                          <p><strong>Missing:</strong> {processSynthesis.missing_inputs.join(", ")}</p>
+                        )}
+                        {processSynthesis.warnings.length > 0 && (
+                          <p><strong>Warnings:</strong> {processSynthesis.warnings.join(" ")}</p>
+                        )}
+                        {processSynthesis.limitations.length > 0 && (
+                          <p><strong>Limitations:</strong> {processSynthesis.limitations.join(" ")}</p>
+                        )}
+                      </div>
+                    ) : null}
                     {calculationRuns.filter((run) => run.scenario_id === scenario.id).slice(0, 3).map((run) => (
                       <div className="engineering-run" key={run.id}>
                         <div className="engineering-run__heading">
@@ -1711,6 +2726,29 @@ export default function ProcessDesigner({
                           </span>
                         </div>
                         <p><strong>Method:</strong> {String(run.method.equation ?? "No equation recorded")}</p>
+                        {run.method.equations?.map((equation) => (
+                          <details className="engineering-equation" key={`${equation.equation_id}:${equation.version}`}>
+                            <summary>
+                              {equation.name} · {equation.equation_id} v{equation.version}
+                            </summary>
+                            <p><strong>Formula:</strong> {equation.formula}</p>
+                            <p><strong>Engineering form:</strong> {equation.formula_notation}</p>
+                            <p><strong>Purpose:</strong> {equation.engineering_purpose}</p>
+                            <p><strong>Variables and units:</strong> {equation.variables.map((variable) => `${variable.symbol} (${variable.unit}): ${variable.definition}`).join("; ")}</p>
+                            <p><strong>Technology:</strong> {equation.applicable_technology.join(", ")}</p>
+                            <p><strong>Workflow:</strong> {equation.workflow_stages.join("; ")}</p>
+                            <p><strong>Validity:</strong> {Object.entries(equation.validity_range).map(([key, value]) => `${key}: ${value}`).join("; ")}</p>
+                            <p><strong>Assumptions:</strong> {equation.assumptions.join("; ")}</p>
+                            <p><strong>Limitations:</strong> {equation.limitations.join("; ")}</p>
+                            <p><strong>Implementation:</strong> {equation.implementation_path} · {equation.implementation_function}</p>
+                            <p><strong>Validation:</strong> {equation.validation_status.join(", ")}</p>
+                            {equation.sources.map((source) => (
+                              <p key={`${equation.equation_id}:${source.source_id}`}>
+                                <strong>Source:</strong> {source.authors} ({source.publication_year}), <a href={source.url} target="_blank" rel="noreferrer">{source.title}</a>, {source.source_location}. Source: {source.source_verification_status}; independent check: {source.independent_validation_status}.
+                              </p>
+                            ))}
+                          </details>
+                        ))}
                         {run.missing_inputs.length > 0 && (
                           <p><strong>Missing inputs:</strong> {run.missing_inputs.join(", ")}</p>
                         )}
@@ -1759,7 +2797,16 @@ export default function ProcessDesigner({
             </div>
           )}
         </section>
+        <ProcessEngineeringVisualizations
+          scenario={activeScenario}
+          gasStream={activeScenarioStream}
+          configuration={activeScenarioConfiguration}
+          technologies={projectDataReady ? technologies : []}
+          runs={activeProcessData.runs}
+        />
       </div>
+      </div>
+      </details>
     </div>
   );
 }

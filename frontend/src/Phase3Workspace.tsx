@@ -17,8 +17,66 @@ import {
   type ProcessScenario,
   type Project,
 } from "./api";
+import { Phase3ModuleVisualizations } from "./ModuleEngineeringVisualizations";
 
 type Phase = "carbon" | "energy" | "tea" | "sensitivity";
+
+interface ImportedWorkbookField {
+  label: string;
+  value: unknown;
+  unit: unknown;
+  data_status: string | null;
+  status: string;
+  issue: string | null;
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : null;
+}
+
+function importedFieldsForPhase(
+  scenario: ProcessScenario | undefined,
+  phase: Phase,
+): ImportedWorkbookField[] {
+  const imported = asRecord(scenario?.input_snapshot.imported_workbook_inputs);
+  const worksheets = imported?.worksheet_values;
+  if (!Array.isArray(worksheets)) return [];
+  const modulesByPhase: Record<Phase, string[]> = {
+    carbon: ["Plant & Flue Gas", "Scenario Comparison", "Environmental Analysis"],
+    energy: ["Plant & Flue Gas", "Energy Analysis", "Equipment Design"],
+    tea: ["Plant & Flue Gas", "Economic Analysis"],
+    sensitivity: [
+      "Plant & Flue Gas",
+      "Technology & Adsorbent",
+      "Energy Analysis",
+      "Equipment Design",
+      "Economic Analysis",
+      "Environmental Analysis",
+      "Scenario Comparison",
+    ],
+  };
+  const fields: ImportedWorkbookField[] = [];
+  for (const worksheetValue of worksheets) {
+    const worksheet = asRecord(worksheetValue);
+    if (!worksheet || typeof worksheet.module !== "string" || !modulesByPhase[phase].includes(worksheet.module)) continue;
+    if (!Array.isArray(worksheet.fields)) continue;
+    for (const fieldValue of worksheet.fields) {
+      const field = asRecord(fieldValue);
+      if (!field || typeof field.label !== "string") continue;
+      fields.push({
+        label: field.label,
+        value: field.value,
+        unit: field.unit,
+        data_status: typeof field.data_status === "string" ? field.data_status : null,
+        status: typeof field.status === "string" ? field.status : "unavailable",
+        issue: typeof field.issue === "string" ? field.issue : null,
+      });
+    }
+  }
+  return fields;
+}
 
 export default function Phase3Workspace({
   projects,
@@ -51,9 +109,20 @@ export default function Phase3Workspace({
     if (!selectedProjectId) {
       setScenarios([]);
       setScenarioId("");
+      setCarbonRuns([]);
+      setEnergyRuns([]);
+      setTEARuns([]);
+      setSensitivityRuns([]);
       return;
     }
     let active = true;
+    setScenarios([]);
+    setScenarioId("");
+    setCarbonRuns([]);
+    setEnergyRuns([]);
+    setTEARuns([]);
+    setSensitivityRuns([]);
+    setError(null);
     setLoading(true);
     Promise.all([
       listProcessScenarios(selectedProjectId),
@@ -137,6 +206,22 @@ export default function Phase3Workspace({
     phase === "carbon" ? carbonRuns :
     phase === "energy" ? energyRuns :
     phase === "tea" ? teaRuns : sensitivityRuns;
+  const scenarioRuns = activeRuns.filter(
+    (run) => run.scenario_id === (scenarioId || null),
+  );
+  const selectedScenario = scenarios.find((scenario) => scenario.id === scenarioId);
+  const importedWorkbook = asRecord(selectedScenario?.input_snapshot.imported_workbook_inputs);
+  const phaseDefaultsRoot = asRecord(importedWorkbook?.phase3_defaults);
+  const phaseDefaults = asRecord(phaseDefaultsRoot?.[phase]) ?? {};
+  const importedFields = importedFieldsForPhase(selectedScenario, phase);
+
+  useEffect(() => {
+    setJson(
+      Object.keys(phaseDefaults).length > 0
+        ? JSON.stringify(phaseDefaults, null, 2)
+        : "{}",
+    );
+  }, [phase, phaseDefaults, scenarioId]);
 
   return (
     <section className="master3-page">
@@ -178,12 +263,61 @@ export default function Phase3Workspace({
           <div>
             <h3>{phase === "carbon" ? "Carbon accounting inputs" : phase === "energy" ? "Energy and utility inputs" : phase === "tea" ? "TEA inputs" : "Sensitivity inputs"}</h3>
             <p>Supply traceable units and source metadata. Missing factors and prices block only dependent outputs.</p>
+            {Object.keys(phaseDefaults).length > 0 && (
+              <button
+                className="button button--quiet"
+                type="button"
+                onClick={() => setJson(JSON.stringify(phaseDefaults, null, 2))}
+              >
+                Reload compatible workbook values
+              </button>
+            )}
             <textarea aria-label={`${phase} analysis inputs`} value={json} onChange={(event) => setJson(event.target.value)} rows={14} />
           </div>
           <button className="button button--primary" type="submit" disabled={running}>
             {running ? "Calculating…" : "Run calculation"}
           </button>
         </form>
+      )}
+      {importedFields.length > 0 && (
+        <details className="phase3-imported-values">
+          <summary>
+            Imported workbook values for this module ({importedFields.length})
+          </summary>
+          <div className="workbook-import-table-wrap">
+            <table className="workbook-import-table">
+              <thead>
+                <tr><th>Field</th><th>Workbook value</th><th>Unit</th><th>Import status</th></tr>
+              </thead>
+              <tbody>
+                {importedFields.map((field, index) => (
+                  <tr key={`${field.label}-${index}`}>
+                    <td>
+                      <strong>{field.label}</strong>
+                      {field.data_status && <small>{field.data_status}</small>}
+                    </td>
+                    <td>{field.value === null || field.value === undefined ? "Unavailable" : String(field.value)}</td>
+                    <td>{field.unit === null || field.unit === undefined ? "Unavailable" : String(field.unit)}</td>
+                    <td>
+                      <span className={`workbook-import-status workbook-import-status--${field.status}`}>
+                        {field.status}
+                      </span>
+                      {field.issue && <small>{field.issue}</small>}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <small>
+            Workbook values keep their original units and provenance. Compatible imported defaults
+            are passed to calculations unless you override them; unsupported or incomplete inputs
+            remain explicit blockers.
+          </small>
+        </details>
+      )}
+      {selectedProjectId && !loading && (
+        <Phase3ModuleVisualizations phase={phase} runs={scenarioRuns} />
       )}
       {activeRuns.length > 0 && (
         <div className="master3-results">

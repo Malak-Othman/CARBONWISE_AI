@@ -226,6 +226,8 @@ def _material_read(material: MaterialRecord) -> MaterialRead:
             "name": material.name,
             "description": material.description,
             "properties": material.properties,
+            "material_family": material.material_family,
+            "supported_technologies": material.supported_technologies or [],
             "source_reference": material.source_reference,
             "source_dataset_id": material.source_dataset_id,
             "processed_dataset_id": material.processed_dataset_id,
@@ -247,6 +249,8 @@ def _material_snapshot(material: MaterialRecord) -> dict[str, Any]:
         "name": material.name,
         "description": material.description,
         "properties": material.properties,
+        "material_family": material.material_family,
+        "supported_technologies": material.supported_technologies or [],
         "source_reference": material.source_reference,
         "source_dataset_id": str(material.source_dataset_id) if material.source_dataset_id else None,
         "processed_dataset_id": (
@@ -292,6 +296,8 @@ def _create_material(
     source_filename: str | None = None,
     source_sha256: str | None = None,
     mapping_approved: bool = False,
+    material_family: str = "unclassified",
+    supported_technologies: list[str] | None = None,
 ) -> MaterialRecord:
     approval_time = datetime.now(timezone.utc) if mapping_approved else None
     material = MaterialRecord(
@@ -300,6 +306,8 @@ def _create_material(
         name=name,
         description=description,
         properties=properties,
+        material_family=material_family,
+        supported_technologies=supported_technologies or [],
         source_reference=source_reference,
         source_dataset_id=source_dataset_id,
         processed_dataset_id=processed_dataset_id,
@@ -342,6 +350,7 @@ def create_processing_version(
             request.app.state.settings,
             dataset,
             payload.mappings,
+            payload.sheet_name,
         )
     except ScientificPipelineError as error:
         raise HTTPException(
@@ -540,6 +549,8 @@ def create_material(
             description=payload.description,
             properties=[item.model_dump(mode="json") for item in payload.properties],
             source_reference=payload.source_reference,
+            material_family=payload.material_family,
+            supported_technologies=payload.supported_technologies,
         )
         session.commit()
         session.refresh(material)
@@ -619,6 +630,14 @@ def update_material(
         )
     )
     try:
+        from backend.app.services.material_selection import invalidate_material_dependents
+
+        invalidate_material_dependents(
+            session,
+            project_id=material.project_id,
+            material_id=material.id,
+            reason="The selected material record or its properties changed.",
+        )
         session.commit()
         session.refresh(material)
     except SQLAlchemyError as error:
