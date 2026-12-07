@@ -30,6 +30,10 @@ from backend.app.api import (
 )
 from backend.app.core.config import Settings, get_settings
 from backend.app.db.session import make_session_factory
+from backend.app.mof_simulator.router import (
+    mof_simulator_lifespan,
+    router as mof_simulator_router,
+)
 
 
 def create_app(
@@ -37,7 +41,7 @@ def create_app(
     session_factory: Callable[[], Session] | None = None,
 ) -> FastAPI:
     app_settings = settings or get_settings()
-    app = FastAPI(title="CARBONWISE API", version="0.1.0")
+    app = FastAPI(title="CARBONWISE API", version="0.1.0", lifespan=mof_simulator_lifespan)
     app.state.settings = app_settings
     app.state.session_factory = session_factory or make_session_factory(
         app_settings.database_url
@@ -81,6 +85,7 @@ def create_app(
     app.include_router(material_selection.router, prefix="/api")
     app.include_router(workflow.router, prefix="/api")
     app.include_router(synthetic_dataset.router, prefix="/api")
+    app.include_router(mof_simulator_router, prefix="/api")
 
     @app.get("/health", tags=["health"])
     def health() -> dict[str, str]:

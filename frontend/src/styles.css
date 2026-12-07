@@ -10814,3 +10814,173 @@ iframe.demo-report-preview {
   .demo-report-sections { grid-template-columns: 1fr 1fr; }
   .demo-pfd__topline { flex-direction: column; }
 }
+
+/* Global 100vh responsive viewport framing across all CARBONWISE pages */
+html,
+body {
+  height: 100%;
+}
+
+.app-shell {
+  height: 100dvh;
+  min-height: 100dvh;
+  overflow: hidden;
+}
+
+.main-column {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  min-height: 100dvh;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.topbar {
+  flex: 0 0 auto;
+  height: 56px;
+}
+
+.page-content {
+  flex: 1 1 0%;
+  min-height: 0;
+  min-width: 0;
+  width: min(100%, 1480px);
+  height: auto;
+  display: block;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  padding: 16px 28px 14px;
+  scrollbar-width: thin;
+  scrollbar-gutter: stable;
+}
+
+.page-heading {
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 12px;
+}
+
+.page-heading h1 {
+  margin: 4px 0 2px;
+  font-size: clamp(20px, 2.1vw, 26px);
+  line-height: 1.15;
+}
+
+.page-heading p {
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+.project-error {
+  margin-bottom: 10px;
+}
+
+.page-footer {
+  padding: 12px 2px 0;
+  margin-top: 10px;
+}
+
+.demo-pfd__svg {
+  aspect-ratio: 1500 / 860;
+}
+
+.presentation-demo {
+  gap: 14px;
+}
+
+.demo-disclaimer {
+  min-height: 36px;
+  padding: 6px 12px;
+}
+
+.demo-page-intro h2 {
+  margin: 2px 0;
+  font-size: clamp(20px, 2.2vw, 26px);
+}
+
+.demo-page-intro p {
+  font-size: 12.5px;
+}
+
+.demo-hero {
+  min-height: 185px;
+}
+
+.demo-hero > div:first-child {
+  padding: 20px 24px;
+}
+
+.demo-hero h2 {
+  margin: 8px 0;
+  font-size: clamp(21px, 2.4vw, 30px);
+}
+
+.demo-hero p {
+  margin: 0 0 12px;
+  font-size: 13px;
+}
+
+.engineering-command {
+  min-height: 0 !important;
+  margin: 0 !important;
+  padding: 18px 20px !important;
+  border-radius: 12px;
+}
+
+.mp8-table-wrap,
+.workbook-import-table-wrap,
+.dataset-table-wrap,
+.material-comparison__table-wrap,
+.module-visual-table-wrap,
+.demo-table-wrap {
+  max-height: clamp(220px, 42vh, 460px);
+  overflow: auto;
+}
+
+.auth-page {
+  height: 100dvh;
+  min-height: 100dvh;
+  overflow-y: auto;
+  padding: 16px;
+}
+
+@media (max-width: 1180px) {
+  .topbar {
+    padding-right: 22px;
+    padding-left: 22px;
+  }
+
+  .page-content {
+    padding: 12px 20px 10px;
+  }
+}
+
+@media (max-width: 840px) {
+  .topbar {
+    height: 54px;
+    padding: 0 16px;
+  }
+
+  .page-content {
+    min-height: 0;
+    padding: 12px 16px 8px;
+  }
+}
+
+@media (max-width: 680px) {
+  .topbar {
+    height: 52px;
+    padding: 0 12px;
+  }
+
+  .page-content {
+    min-height: 0;
+    padding: 10px 12px 8px;
+  }
+
+  .page-heading {
+    margin-bottom: 10px;
+  }
+}

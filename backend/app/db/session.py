@@ -1,7 +1,7 @@
 from collections.abc import Generator
 
 from fastapi import Request
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, inspect
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
@@ -28,6 +28,11 @@ def make_engine(database_url: str) -> Engine:
 
 def make_session_factory(database_url: str) -> sessionmaker[Session]:
     engine = make_engine(database_url)
+    if database_url.startswith("sqlite") and not inspect(engine).has_table("users"):
+        import backend.app.models  # noqa: F401
+        from backend.app.db.base import Base
+
+        Base.metadata.create_all(bind=engine)
     return sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
 
 
