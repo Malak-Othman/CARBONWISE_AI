@@ -266,15 +266,41 @@ export function PersistedProcessPFD({
     );
   }
 
-  const nodeWidth = 104;
-  const nodeHeight = 68;
-  const positions = equipment.map((_, index) => ({
-    x: 42 + index * 176,
-    y: 145,
-  }));
-  const lastPosition = positions[positions.length - 1];
-  const contentWidth = Math.max(500, lastPosition ? lastPosition.x + nodeWidth + 42 : 500);
-  const contentHeight = 360;
+  const equipmentCount = equipment.length;
+  const twoRows = equipmentCount >= 4;
+  const colsPerRow = twoRows ? Math.ceil(equipmentCount / 2) : Math.max(equipmentCount, 1);
+  const colSpacing = 228;
+  const startX = 96;
+  const rowYs = twoRows ? [132, 344] : [180];
+
+  const equipmentMeta = equipment.map((item, index) => {
+    const kind = `${String(item.equipment_type)} ${String(item.service ?? "")}`.toLowerCase();
+    const isColumn = kind.includes("bed") || /absorber|stripper|desorber|column/.test(kind);
+    const width = isColumn ? 92 : 112;
+    const height = isColumn ? 136 : 72;
+    const row = twoRows ? Math.floor(index / colsPerRow) : 0;
+    const col = twoRows ? index % colsPerRow : index;
+    const cx = startX + col * colSpacing + 56;
+    const cy = rowYs[row] + (isColumn ? 58 : 48);
+    return {
+      item,
+      index,
+      kind,
+      isColumn,
+      width,
+      height,
+      x: cx - width / 2,
+      y: cy - height / 2,
+      cx,
+      cy,
+      row,
+      col,
+    };
+  });
+
+  const contentWidth = Math.max(760, startX * 2 + (colsPerRow - 1) * colSpacing + 112);
+  const contentHeight = twoRows ? 545 : 365;
+
   const equipmentIndexByEndpoint = new Map<string, number>();
   const indexByTag = new Map(equipment.map((item, index) => [String(item.tag), index]));
   equipment.forEach((item, index) => {
@@ -287,6 +313,7 @@ export function PersistedProcessPFD({
       equipmentIndexByEndpoint.set(operationId, equipmentIndex);
     }
   });
+
   const connections = streams.flatMap((stream, index) => {
     const fromId = typeof stream.from_unit_id === "string" ? stream.from_unit_id : "";
     const toId = typeof stream.to_unit_id === "string" ? stream.to_unit_id : "";
@@ -295,14 +322,71 @@ export function PersistedProcessPFD({
     if ((!fromId && !toId) || (fromId && fromIndex === undefined) || (toId && toIndex === undefined)) {
       return [];
     }
+    const fromNode = fromIndex !== undefined ? equipmentMeta[fromIndex] : null;
+    const toNode = toIndex !== undefined ? equipmentMeta[toIndex] : null;
+    const offsetLane = ((index % 3) - 1) * 18;
+
+    let pathD = "";
+    let labelX = contentWidth / 2;
+    let labelY = 120;
+
+    if (fromNode && toNode) {
+      const sameRow = fromNode.row === toNode.row;
+      const adjacentForward = sameRow && toNode.col === fromNode.col + 1;
+      if (adjacentForward) {
+        const sx = fromNode.x + fromNode.width;
+        const sy = fromNode.cy + offsetLane * 0.45;
+        const ex = toNode.x;
+        const ey = toNode.cy + offsetLane * 0.45;
+        const midX = (sx + ex) / 2;
+        pathD = sy === ey ? `M${sx} ${sy} H${ex}` : `M${sx} ${sy} H${midX} V${ey} H${ex}`;
+        labelX = midX;
+        labelY = (sy + ey) / 2 - 14;
+      } else if (sameRow) {
+        const sx = fromNode.cx;
+        const sy = fromNode.y;
+        const ex = toNode.cx;
+        const ey = toNode.y;
+        const laneY = Math.min(sy, ey) - 42 - (index % 3) * 16;
+        pathD = `M${sx} ${sy} V${laneY} H${ex} V${ey}`;
+        labelX = (sx + ex) / 2;
+        labelY = laneY - 12;
+      } else {
+        const sx = fromNode.x + fromNode.width;
+        const sy = fromNode.cy;
+        const ex = toNode.x;
+        const ey = toNode.cy;
+        const dropY = (fromNode.cy + toNode.cy) / 2 + offsetLane * 0.6;
+        const exitX = sx + 30;
+        const entryX = ex - 30;
+        pathD = `M${sx} ${sy} H${exitX} V${dropY} H${entryX} V${ey} H${ex}`;
+        labelX = (exitX + entryX) / 2;
+        labelY = dropY - 12;
+      }
+    } else if (toNode) {
+      const sx = Math.max(16, toNode.x - 76);
+      const sy = toNode.cy + offsetLane * 0.5;
+      pathD = `M${sx} ${sy} H${toNode.x}`;
+      labelX = (sx + toNode.x) / 2;
+      labelY = sy - 14;
+    } else if (fromNode) {
+      const sx = fromNode.x + fromNode.width;
+      const sy = fromNode.cy + offsetLane * 0.5;
+      const ex = Math.min(contentWidth - 16, sx + 76);
+      pathD = `M${sx} ${sy} H${ex}`;
+      labelX = (sx + ex) / 2;
+      labelY = sy - 14;
+    }
+
     return [{
       stream,
       index,
-      fromX: fromIndex === undefined ? 14 : positions[fromIndex].x + nodeWidth,
-      toX: toIndex === undefined ? contentWidth - 14 : positions[toIndex].x,
-      y: positions[0].y + nodeHeight / 2,
+      pathD,
+      labelX,
+      labelY,
     }];
   });
+
   const viewWidth = contentWidth / zoom;
   const viewHeight = contentHeight / zoom;
   const viewX = (contentWidth - viewWidth) / 2;
@@ -310,7 +394,7 @@ export function PersistedProcessPFD({
   const viewBox = `${viewX} ${viewY} ${viewWidth} ${viewHeight}`;
 
   return (
-    <section className="engineering-pfd">
+    <section className="engineering-pfd cw-pfd-shell">
       <div className="engineering-pfd__toolbar">
         <div>
           <span>PROCESS FLOW DIAGRAM</span>
@@ -327,129 +411,176 @@ export function PersistedProcessPFD({
         </div>
       </div>
       <div className="engineering-pfd__workspace">
-        <div className="engineering-pfd__canvas">
-          <svg viewBox={viewBox} role="img" aria-label="Persisted process flow diagram">
-            <defs>
-              <marker id={`${markerPrefix}-arrow-feed`} viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-                <path d="M 0 0 L 10 5 L 0 10 z" fill="#63b5ff" />
-              </marker>
-              <marker id={`${markerPrefix}-arrow-co2`} viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-                <path d="M 0 0 L 10 5 L 0 10 z" fill="#3bd6c8" />
-              </marker>
-            </defs>
-            {connections.map(({ stream, index, fromX, toX, y }) => {
-              const label = `${String(stream.tag ?? "")} ${String(stream.name ?? "")}`.toLowerCase();
-              const isCo2 = /co2|product/.test(label);
-              const isCooling = /cooling|water|cw/.test(label);
-              const isThermal = /steam|thermal|heating|stm/.test(label);
-              const lineClass = isCo2
-                ? "pfd-line--co2"
-                : isCooling ? "pfd-line--cooling" : isThermal ? "pfd-line--thermal" : "pfd-line--feed";
-              const marker = isCo2 ? `${markerPrefix}-arrow-co2` : `${markerPrefix}-arrow-feed`;
-              const midX = (fromX + toX) / 2;
-              return (
-                <g
-                  key={String(stream.stream_id ?? index)}
-                  className={`pfd-stream-label ${selectedTag === String(stream.tag) ? "is-active" : ""}`}
-                  role="button"
-                  tabIndex={0}
-                  aria-label={`Select stream ${String(stream.tag ?? stream.name ?? index + 1)}`}
-                  onClick={() => setSelectedTag(String(stream.tag ?? ""))}
-                  onKeyDown={(event) => {
+        <div className="engineering-pfd__canvas-column">
+          <div className="engineering-pfd__canvas">
+            <svg viewBox={viewBox} role="img" aria-label="Persisted process flow diagram">
+              <defs>
+                <marker id={`${markerPrefix}-arrow-feed`} viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                  <path d="M 0 0 L 10 5 L 0 10 z" fill="#315ee8" />
+                </marker>
+                <marker id={`${markerPrefix}-arrow-co2`} viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                  <path d="M 0 0 L 10 5 L 0 10 z" fill="#16856e" />
+                </marker>
+                <marker id={`${markerPrefix}-arrow-cooling`} viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                  <path d="M 0 0 L 10 5 L 0 10 z" fill="#0891b2" />
+                </marker>
+                <marker id={`${markerPrefix}-arrow-thermal`} viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                  <path d="M 0 0 L 10 5 L 0 10 z" fill="#d28a2e" />
+                </marker>
+                <linearGradient id={`${markerPrefix}-shell`} x1="0" x2="1">
+                  <stop offset="0" stopColor="#d9e1e7" />
+                  <stop offset="0.48" stopColor="#f9fbfc" />
+                  <stop offset="1" stopColor="#bdc9d2" />
+                </linearGradient>
+              </defs>
+
+              <g className="cw-pfd-zones">
+                <rect x="26" y="42" width={contentWidth - 52} height={twoRows ? 222 : 284} rx="16" />
+                <text x="44" y="64">FEED CONDITIONING &amp; CO₂ CAPTURE</text>
+                {twoRows && (
+                  <>
+                    <rect x="26" y="280" width={contentWidth - 52} height="228" rx="16" />
+                    <text x="44" y="302">REGENERATION, RECOVERY &amp; COMPRESSION</text>
+                  </>
+                )}
+              </g>
+
+              {connections.map(({ stream, index, pathD, labelX, labelY }) => {
+                const label = `${String(stream.tag ?? "")} ${String(stream.name ?? "")}`.toLowerCase();
+                const isCo2 = /co2|product|captured/.test(label);
+                const isCooling = /cooling|water|cw/.test(label);
+                const isThermal = /steam|thermal|heating|stm|regen/.test(label);
+                const lineClass = isCo2
+                  ? "pfd-line--co2"
+                  : isCooling
+                    ? "pfd-line--cooling"
+                    : isThermal
+                      ? "pfd-line--thermal"
+                      : "pfd-line--feed";
+                const marker = isCo2
+                  ? `${markerPrefix}-arrow-co2`
+                  : isCooling
+                    ? `${markerPrefix}-arrow-cooling`
+                    : isThermal
+                      ? `${markerPrefix}-arrow-thermal`
+                      : `${markerPrefix}-arrow-feed`;
+                const streamTag = String(stream.tag ?? stream.name ?? `S-${index + 1}`);
+                return (
+                  <g
+                    key={String(stream.stream_id ?? index)}
+                    className={`pfd-stream-label ${selectedTag === String(stream.tag) ? "is-active" : ""}`}
+                    role="button"
+                    tabIndex={0}
+                    aria-label={`Select stream ${String(stream.tag ?? stream.name ?? index + 1)}`}
+                    onClick={() => setSelectedTag(String(stream.tag ?? ""))}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter" || event.key === " ") {
+                        event.preventDefault();
+                        setSelectedTag(String(stream.tag ?? ""));
+                      }
+                    }}
+                  >
+                    <path d={pathD} className={`pfd-line ${lineClass}`} markerEnd={`url(#${marker})`} />
+                    <g className="cw-pfd-stream-pill" transform={`translate(${labelX} ${labelY})`}>
+                      <rect x="-38" y="-11" width="76" height="22" rx="11" />
+                      <text x="0" y="3.5" textAnchor="middle">{streamTag.slice(0, 12)}</text>
+                    </g>
+                  </g>
+                );
+              })}
+
+              {equipmentMeta.map(({ item, kind, isColumn, x, y, width, height, cx, cy }) => {
+                const active = String(item.tag) === selectedTag;
+                const select = () => setSelectedTag(String(item.tag));
+                const accessibility = {
+                  className: `pfd-node ${active ? "is-active" : ""}`,
+                  role: "button" as const,
+                  tabIndex: 0,
+                  "aria-label": `Select equipment ${String(item.tag)} ${String(item.service ?? item.equipment_type)}`,
+                  onClick: select,
+                  onKeyDown: (event: ReactKeyboardEvent<SVGGElement>) => {
                     if (event.key === "Enter" || event.key === " ") {
                       event.preventDefault();
-                      setSelectedTag(String(stream.tag ?? ""));
+                      select();
                     }
-                  }}
-                >
-                  <line x1={fromX} y1={y} x2={toX} y2={y} className={`pfd-line ${lineClass}`} markerEnd={`url(#${marker})`} />
-                  <text x={midX} y={y - 12} textAnchor="middle">{String(stream.tag ?? stream.name ?? `Stream ${index + 1}`)}</text>
-                </g>
-              );
-            })}
-            {equipment.map((item, index) => {
-              const position = positions[index];
-              const kind = `${String(item.equipment_type)} ${String(item.service ?? "")}`.toLowerCase();
-              const active = String(item.tag) === selectedTag;
-              const select = () => setSelectedTag(String(item.tag));
-              const accessibility = {
-                className: `pfd-node ${active ? "is-active" : ""}`,
-                role: "button" as const,
-                tabIndex: 0,
-                "aria-label": `Select equipment ${String(item.tag)} ${String(item.service ?? item.equipment_type)}`,
-                onClick: select,
-                onKeyDown: (event: ReactKeyboardEvent<SVGGElement>) => {
-                  if (event.key === "Enter" || event.key === " ") {
-                    event.preventDefault();
-                    select();
-                  }
-                },
-              };
-              if (kind.includes("bed")) {
+                  },
+                };
+                const shellFill = active ? undefined : `url(#${markerPrefix}-shell)`;
+
+                if (isColumn || kind.includes("bed")) {
+                  return (
+                    <g key={String(item.equipment_id)} {...accessibility}>
+                      <rect x={x} y={y} width={width} height={height} rx={28} fill={shellFill} className="cw-pfd-column" />
+                      <ellipse cx={cx} cy={y + 10} rx={width / 2 - 8} ry={10} className="cw-pfd-head" />
+                      <ellipse cx={cx} cy={y + height - 10} rx={width / 2 - 8} ry={10} className="cw-pfd-head" />
+                      {[0.28, 0.42, 0.56, 0.70].map((ratio) => (
+                        <path
+                          key={ratio}
+                          d={`M${x + 18} ${y + height * ratio} L${cx} ${y + height * ratio - 8} L${x + width - 18} ${y + height * ratio}`}
+                          className="cw-pfd-internal"
+                        />
+                      ))}
+                    </g>
+                  );
+                }
+                if (/blower|fan|compress/.test(kind)) {
+                  return (
+                    <g key={String(item.equipment_id)} {...accessibility}>
+                      <circle cx={cx - 8} cy={cy} r={28} fill={shellFill} className="cw-pfd-vessel" />
+                      <path
+                        d={`M${cx - 8} ${cy - 20} V${cy + 20} M${cx - 26} ${cy} H${cx + 10} M${cx - 21} ${cy - 13} L${cx + 5} ${cy + 13}`}
+                        className="cw-pfd-internal"
+                      />
+                      <rect x={x + width * 0.74} y={cy - 10} width="22" height="20" rx="5" className="cw-pfd-motor" />
+                    </g>
+                  );
+                }
+                if (/heater|cooler|exchanger|reboiler|condenser/.test(kind)) {
+                  return (
+                    <g key={String(item.equipment_id)} {...accessibility}>
+                      <rect x={x} y={y + 8} width={width} height={height - 16} rx={16} fill={shellFill} className="cw-pfd-exchanger" />
+                      {[0.32, 0.47, 0.62].map((ratio) => (
+                        <line key={ratio} x1={x + 14} y1={y + height * ratio} x2={x + width - 14} y2={y + height * ratio} className="cw-pfd-internal" />
+                      ))}
+                      {kind.includes("reboiler") && (
+                        <path d={`M${x + 20} ${y + height * 0.78} H${x + width - 20}`} className="cw-pfd-level" />
+                      )}
+                    </g>
+                  );
+                }
+                if (kind.includes("pump")) {
+                  return (
+                    <g key={String(item.equipment_id)} {...accessibility}>
+                      <circle cx={cx - 10} cy={cy} r={24} className="cw-pfd-pump" />
+                      <circle cx={cx - 10} cy={cy} r={7} className="cw-pfd-pump-hub" />
+                      <rect x={x + width * 0.66} y={cy - 9} width="24" height="18" rx="6" className="cw-pfd-motor" />
+                    </g>
+                  );
+                }
                 return (
                   <g key={String(item.equipment_id)} {...accessibility}>
-                    <path d={`M${position.x + 28} ${position.y + 8} Q${position.x + 52} ${position.y - 3} ${position.x + 76} ${position.y + 8} V${position.y + 58} Q${position.x + 52} ${position.y + 69} ${position.x + 28} ${position.y + 58} Z`} />
-                    <ellipse cx={position.x + 52} cy={position.y + 8} rx="24" ry="8" />
-                    <ellipse cx={position.x + 52} cy={position.y + 58} rx="24" ry="8" />
-                    {[18, 30, 42, 54].map((offset) => (
-                      <path key={offset} d={`M${position.x + 30} ${position.y + offset} H${position.x + 62}`} />
-                    ))}
+                    <rect x={x} y={y + 8} width={width} height={height - 16} rx={(height - 16) / 2} fill={shellFill} className="cw-pfd-vessel" />
+                    <line x1={x + 18} y1={cy} x2={x + width - 18} y2={cy} className="cw-pfd-level" />
                   </g>
                 );
-              }
-              if (/blower|fan|compress/.test(kind)) {
-                return (
-                  <g key={String(item.equipment_id)} {...accessibility}>
-                    <circle cx={position.x + 52} cy={position.y + 34} r="27" />
-                    <circle cx={position.x + 52} cy={position.y + 34} r="8" />
-                    <path d={`M${position.x + 52} ${position.y + 34} L${position.x + 68} ${position.y + 18} M${position.x + 52} ${position.y + 34} L${position.x + 72} ${position.y + 42} M${position.x + 52} ${position.y + 34} L${position.x + 36} ${position.y + 52}`} />
-                  </g>
-                );
-              }
-              if (/heater|cooler|exchanger|reboiler/.test(kind)) {
-                return (
-                  <g key={String(item.equipment_id)} {...accessibility}>
-                    <rect x={position.x + 8} y={position.y + 12} width="88" height="44" rx="22" />
-                    {[20, 32, 44, 56].map((offset) => (
-                      <path key={offset} d={`M${position.x + offset} ${position.y + 16} V${position.y + 52}`} />
-                    ))}
-                  </g>
-                );
-              }
-              if (kind.includes("pump")) {
-                return (
-                  <g key={String(item.equipment_id)} {...accessibility}>
-                    <circle cx={position.x + 52} cy={position.y + 34} r="26" />
-                    <path d={`M${position.x + 52} ${position.y + 34} L${position.x + 52} ${position.y + 10} L${position.x + 74} ${position.y + 34} Z`} />
-                  </g>
-                );
-              }
-              if (/separator|vessel|tank|column|absorber|stripper|desorber/.test(kind)) {
-                return (
-                  <g key={String(item.equipment_id)} {...accessibility}>
-                    <rect x={position.x + 30} y={position.y + 8} width="44" height="52" rx="18" />
-                    <ellipse cx={position.x + 52} cy={position.y + 8} rx="22" ry="8" />
-                    <ellipse cx={position.x + 52} cy={position.y + 60} rx="22" ry="8" />
-                    <path d={`M${position.x + 52} ${position.y + 8} V${position.y - 2} M${position.x + 52} ${position.y + 60} V${position.y + 70}`} />
-                  </g>
-                );
-              }
-              return (
-                <g key={String(item.equipment_id)} {...accessibility}>
-                  <rect x={position.x + 8} y={position.y + 8} width="88" height="52" rx="8" />
-                </g>
-              );
-            })}
-            {equipment.map((item, index) => {
-              const position = positions[index];
-              return (
+              })}
+
+              {equipmentMeta.map(({ item, cx, y, height }) => (
                 <g key={`label-${String(item.equipment_id)}`} className="pfd-label" pointerEvents="none">
-                  <text x={position.x + 52} y={position.y + 91} textAnchor="middle">{String(item.tag)}</text>
-                  <text x={position.x + 52} y={position.y + 107} textAnchor="middle">{String(item.service ?? item.equipment_type)}</text>
+                  <text x={cx} y={y + height + 20} textAnchor="middle">{String(item.tag)}</text>
+                  <text x={cx} y={y + height + 36} textAnchor="middle">
+                    {String(item.service ?? item.equipment_type).slice(0, 26)}
+                  </text>
                 </g>
-              );
-            })}
-          </svg>
+              ))}
+            </svg>
+          </div>
+          <div className="demo-pfd__legend cw-pfd-legend">
+            <span><i className="demo-legend-gas" /> Flue gas / feed</span>
+            <span><i className="demo-legend-liquid" /> CO₂ product / solvent loop</span>
+            <span><i className="demo-legend-utility" /> Thermal / steam utility</span>
+            <span>{equipment.length} equipment · {streams.length} streams</span>
+          </div>
         </div>
         <aside className="engineering-pfd__properties">
           {selectedEquipment ? (

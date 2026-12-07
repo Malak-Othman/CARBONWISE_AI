@@ -659,6 +659,7 @@ def run_engineering_model(
                 previous.basis_revision != basis["revision"]
                 or previous.material_id != (material.id if material else None)
                 or previous.model_id == model_id
+                or previous.status == "blocked"
             ):
                 previous.is_stale = True
                 previous.stale_reason = (
@@ -713,6 +714,7 @@ def run_engineering_model(
             previous.basis_revision != basis["revision"]
             or previous.material_id != (material.id if material else None)
             or previous.model_id == model_id
+            or previous.status == "blocked"
         ):
             previous.is_stale = True
             previous.stale_reason = (

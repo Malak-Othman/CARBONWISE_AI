@@ -13,7 +13,7 @@ class DatasetRead(BaseModel):
     id: UUID
     project_id: UUID
     original_filename: str
-    file_format: Literal["csv", "xlsx"]
+    file_format: Literal["csv", "xlsx", "json"]
     file_size: int
     uploaded_at: datetime
     row_count: int

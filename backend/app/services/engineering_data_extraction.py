@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 import posixpath
 import re
 import zipfile
@@ -65,7 +66,7 @@ def _aliases(canonical: str, dimension: str | None, *labels: str) -> None:
 
 
 _aliases("plant_name", None, "plant name", "facility name", "site name")
-_aliases("industry", None, "industry", "industry type", "sector", "plant identity industry")
+_aliases("industry", None, "industry", "industry type", "industry sector", "sector", "plant identity industry")
 _aliases("stream_name", None, "stream", "stream name", "gas stream", "gas stream name")
 _aliases("source_description", None, "emission source and tap location", "emission source", "source location")
 _aliases("composition_basis", None, "gas basis", "composition basis", "wet dry basis")
@@ -97,26 +98,28 @@ _aliases("material_selectivity", None, "binary selectivity")
 _aliases("contaminant_limits", None, "contaminant limits")
 _aliases("reproducibility", "fraction", "experimental reproducibility", "relative standard deviation")
 _aliases("gas_flow_rate", "volumetric_flow", "flue gas flow rate", "gas flow rate", "total flue gas flow")
-_aliases("normal_gas_flow_rate", "volumetric_flow", "normal gas flow", "total flue gas volume normal", "normal flue gas flow")
-_aliases("actual_gas_flow_rate", "volumetric_flow", "actual gas flow", "actual gas flow rate")
+_aliases("normal_gas_flow_rate", "volumetric_flow", "normal gas flow", "total flue gas volume normal", "normal flue gas flow", "flue gas flow normal wet", "flue gas flow normal dry")
+_aliases("actual_gas_flow_rate", "volumetric_flow", "actual gas flow", "actual gas flow rate", "flue gas flow actual wet")
 _aliases("co2_mass_flow_rate", "mass_flow", "co2 inlet mass flow", "hourly co2 emission rate", "co2 mass flow rate")
 _aliases("annual_co2_emissions", "mass", "annual co2 emissions", "annual carbon dioxide emissions")
 _aliases("annual_production", "mass", "annual production", "annual clinker production", "actual clinker production", "annual cement production")
-_aliases("design_production_capacity", "mass", "design production capacity", "production capacity")
+_aliases("design_production_capacity", "mass", "design production capacity", "production capacity", "cement production rate daily")
 _aliases("operating_hours_per_year", None, "operating hours", "annual operating hours", "operating hours per year")
 _aliases("co2_mole_fraction", "volume_fraction", "co2", "co2 concentration", "carbon dioxide concentration", "co2 concentration in flue gas")
 _aliases("nitrogen_mole_fraction", "volume_fraction", "n2", "nitrogen", "nitrogen concentration", "n2 concentration")
 _aliases("oxygen_mole_fraction", "volume_fraction", "o2", "oxygen", "oxygen concentration", "o2 concentration")
 _aliases("water_mole_fraction", "volume_fraction", "h2o", "water", "water concentration", "moisture", "moisture content", "h2o moisture content")
+_aliases("argon_mole_fraction", "volume_fraction", "ar", "argon", "argon concentration")
+_aliases("co_mole_fraction", "volume_fraction", "co", "carbon monoxide")
 _aliases("so2_concentration", "volume_fraction", "so2", "so2 concentration", "sulfur dioxide concentration")
 _aliases("sox_concentration", "volume_fraction", "sox", "sox concentration", "sulfur oxides concentration")
 _aliases("nox_concentration", "volume_fraction", "nox", "nox concentration", "nitrogen oxides concentration")
-_aliases("gas_temperature", "temperature", "gas temperature", "operating temperature", "stack temperature")
-_aliases("gas_pressure", "pressure", "gas pressure", "stack pressure", "operating pressure")
-_aliases("flow_reference_temperature", "temperature", "flow reference temperature", "normal-volume reference temperature")
-_aliases("flow_reference_pressure", "pressure", "flow reference pressure", "normal-volume reference pressure")
+_aliases("gas_temperature", "temperature", "gas temperature", "operating temperature", "stack temperature", "flue gas temperature")
+_aliases("gas_pressure", "pressure", "gas pressure", "stack pressure", "operating pressure", "flue gas pressure")
+_aliases("flow_reference_temperature", "temperature", "flow reference temperature", "normal-volume reference temperature", "normal reference temperature")
+_aliases("flow_reference_pressure", "pressure", "flow reference pressure", "normal-volume reference pressure", "normal reference pressure")
 _aliases("relative_humidity", "fraction", "relative humidity", "humidity")
-_aliases("capture_target", "fraction", "co2 capture target", "capture target", "target capture rate")
+_aliases("capture_target", "fraction", "co2 capture target", "capture target", "target capture rate", "co2 capture efficiency target")
 _aliases("adsorbent_name", None, "adsorbent", "adsorbent name", "sorbent", "material name")
 _aliases("adsorption_capacity", "adsorption_capacity", "working capacity", "net working capacity", "co2 capacity")
 _aliases("adsorbent_bulk_density", "density", "bulk density", "adsorbent bulk density", "packing density")
@@ -172,6 +175,8 @@ _COMPONENTS = {
     "nitrogen_mole_fraction": "n2",
     "oxygen_mole_fraction": "o2",
     "water_mole_fraction": "h2o",
+    "argon_mole_fraction": "ar",
+    "co_mole_fraction": "co",
     "so2_concentration": "so2",
     "sox_concentration": "sox",
     "nox_concentration": "nox",
@@ -384,18 +389,26 @@ def _classification(
     note: str,
     reference: str,
 ) -> tuple[str, str]:
-    context = " ".join((workbook_context, sheet_name, column_context, note, reference)).casefold()
+    row_context = " ".join((sheet_name, column_context, note, reference)).casefold()
+    context = " ".join((workbook_context, row_context)).casefold()
     sheet_key = _label_key(sheet_name)
     if "validation" in sheet_key or "machinelearning" in sheet_key or sheet_key.startswith("6ml"):
         return "unverified_benchmark", "excluded"
-    if any(term in context for term in ("assumption", "assumed", "illustrative", "estimate")):
-        return "engineering_assumption", "scenario_assumption"
-    if "calculated" in context or "derived" in context or "scaled" in column_context.casefold():
+    note_folded = note.casefold()
+    if "user_input" in note_folded or "user input" in note_folded:
+        return "user_input", "user_supplied"
+    if "standard_definition" in note_folded or "source_verified" in note_folded:
+        return "published_experimental_data", "user_supplied"
+    if any(term in row_context for term in ("calculated_from_assumptions", "synthetic_calculation", "calculated", "derived")) or "scaled" in column_context.casefold():
         return "calculated_value", "unverified"
+    if any(term in row_context for term in ("assumed_synthetic", "assumption", "assumed", "illustrative", "estimate")):
+        return "engineering_assumption", "scenario_assumption"
     if "measured" in column_context.casefold() and reference.strip():
         return "published_experimental_data", "unverified"
     if any(term in context for term in ("benchmark", "reference dataset", "reference case", "baseline")):
         return "unverified_benchmark", "unverified"
+    if any(term in workbook_context.casefold() for term in ("illustrative", "estimate")) and not note_folded.strip():
+        return "engineering_assumption", "scenario_assumption"
     return "user_input", "user_supplied"
 
 
@@ -415,12 +428,18 @@ def _header_score(row: list[Any]) -> int:
         1
         for key in keys
         if key in {
-            "input", "parameter", "item", "itemnumber", "itemno", "value",
-            "unit", "units", "stream", "streamname", "industry",
+            "input", "parameter", "parametername", "recordid", "item", "itemnumber",
+            "itemno", "value", "unit", "units", "stream", "streamname", "industry",
+            "component", "sourcetype", "datastatus", "assumptionlevel",
+            "operatingconditions", "molefractionwet", "molefractiondry",
         }
     )
     if len(keys) >= 2 and keys[0] in {"input", "parameter"} and keys[1] == "value":
         structural += 4
+    if "parametername" in keys and "value" in keys:
+        structural += 6
+    if "component" in keys and ("molefractionwet" in keys or "molefractiondry" in keys):
+        structural += 6
     if len(keys) >= 2 and keys[0] in {"item", "itemnumber", "itemno"} and keys[1]:
         structural += 4
     if not any(value.strip() for value in labels):
@@ -439,7 +458,12 @@ def _find_header(rows: list[tuple[int, list[Any]]]) -> tuple[int, list[str], lis
     index, row_number, row = max(candidates, key=lambda item: ( _header_score(item[2]), -item[1]))
     headers = [str(value or "").strip() for value in row]
     header_rows = [row_number]
-    if index > 0:
+    keys = {_label_key(value) for value in headers if str(value).strip()}
+    is_single_row_schema = (
+        ("parametername" in keys and "value" in keys)
+        or ("component" in keys and ("molefractionwet" in keys or "molefractiondry" in keys))
+    )
+    if index > 0 and not is_single_row_schema:
         previous_number, previous = rows[index - 1]
         distinct_previous = {
             str(value).strip().casefold()
@@ -648,12 +672,13 @@ def _table_fields(
     keys = [_label_key(value) for value in headers]
     unit_index = _unit_cell_index(headers)
     item_table = len(headers) > 1 and keys[0] in {"item", "itemnumber", "itemno"}
+    component_table = "component" in keys and ("molefractionwet" in keys or "molefractiondry" in keys)
     label_index = next(
         (
             index for index, key in enumerate(keys)
             if key in {
-                "input", "parameter", "label", "name", "description",
-                "propertyname", "itemdescription", "plantemissionparameter",
+                "input", "parameter", "parametername", "label", "name", "description",
+                "propertyname", "itemdescription", "plantemissionparameter", "component",
             }
         ),
         1 if item_table else None,
@@ -665,15 +690,24 @@ def _table_fields(
     )
     key_value = (
         not item_table
-        and label_index == 0
+        and not component_table
+        and label_index in {0, 1}
         and len(headers) > 1
-        and (row_value_index == 1 or keys[1] in {"value", "measurement", "result"})
+        and (
+            row_value_index in {1, 2}
+            or (len(keys) > 1 and keys[1] in {"value", "measurement", "result"})
+        )
     )
     if key_value:
-        value_columns = [row_value_index or 1]
+        value_columns = [row_value_index if row_value_index is not None else 1]
     elif item_table:
         assert label_index is not None
         value_columns = _value_column_indexes(headers, label_index, unit_index, item_table=True)
+    elif component_table:
+        value_columns = [
+            index for index, key in enumerate(keys)
+            if key in {"molefractionwet", "molefractiondry"}
+        ]
     else:
         value_columns = [
             index
@@ -706,12 +740,13 @@ def _table_fields(
     )
     note_indexes = [
         index for index, key in enumerate(keys)
-        if any(term in key for term in ("basis", "condition", "status", "note", "context"))
+        if any(term in key for term in ("basis", "condition", "status", "sourcetype", "assumptionlevel", "note", "context"))
         and index not in {label_index, unit_index, basis_index}
     ]
     reference_indexes = [
         index for index, key in enumerate(keys)
         if any(term in key for term in ("reference", "citation", "source"))
+        and key != "sourcetype"
         and index not in {label_index, unit_index}
     ]
     output: list[dict[str, Any]] = []
@@ -733,9 +768,61 @@ def _table_fields(
         if basis_index is not None and basis_index < len(values):
             entity["composition_basis"] = str(values[basis_index] or "").strip().casefold()
 
+        if component_table:
+            comp_index = keys.index("component")
+            comp_label = values[comp_index] if comp_index < len(values) else None
+            if comp_label is None or str(comp_label).strip().casefold() in {"particulate_matter", "pm", "particulates"}:
+                continue
+            item_code = values[0] if keys[0] == "recordid" and values else None
+            note_text = " | ".join(
+                str(values[idx]).strip()
+                for idx in note_indexes
+                if idx < len(values) and values[idx] is not None and str(values[idx]).strip()
+            )
+            reference = " | ".join(
+                str(values[idx]).strip()
+                for idx in reference_indexes
+                if idx < len(values) and values[idx] is not None and str(values[idx]).strip()
+            )
+            for value_index in value_columns:
+                basis_name = "wet" if keys[value_index] == "molefractionwet" else "dry"
+                value = values[value_index] if value_index < len(values) else None
+                formula_without_cached_value = (
+                    value_index < len(formula_flags) and formula_flags[value_index] and value is None
+                )
+                row_entity = {
+                    **entity,
+                    "stream_name": f"Flue Gas ({basis_name.title()} Basis)",
+                    "composition_basis": basis_name,
+                }
+                output.append(_extract_parameter(
+                    workbook_name=workbook_name,
+                    workbook_context=workbook_context,
+                    sheet_name=sheet_name,
+                    label=comp_label,
+                    raw_value=value,
+                    unit_value="mol/mol",
+                    row_number=row_number,
+                    value_column=value_index,
+                    label_column=comp_index,
+                    header=headers,
+                    extraction_method="component_table",
+                    context=f"{basis_name} basis | {note_text}".strip(" |"),
+                    reference=reference,
+                    unit_column=None,
+                    context_column=note_indexes[0] if note_indexes else None,
+                    reference_column=reference_indexes[0] if reference_indexes else None,
+                    entity=row_entity,
+                    item_code=item_code,
+                    formula_without_cached_value=formula_without_cached_value,
+                ))
+                if len(output) >= field_limit:
+                    break
+            continue
+
         if item_table or key_value:
-            label = values[label_index] if label_index < len(values) else None
-            item_code = values[0] if item_table and values else None
+            label = values[label_index] if label_index is not None and label_index < len(values) else None
+            item_code = values[0] if (item_table or keys[0] == "recordid") and values else None
             if label is None:
                 continue
             for value_index in value_columns:
@@ -888,7 +975,11 @@ def _contextual_parameters(parameters: list[dict[str, Any]]) -> list[dict[str, A
 
 def _stream_candidates(parameters: list[dict[str, Any]], sheet_summaries: list[dict[str, Any]]) -> list[dict[str, Any]]:
     groups: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
+    plant_basis_fields: list[dict[str, Any]] = []
     for item in parameters:
+        sheet = str(item.get("source", {}).get("worksheet") or "")
+        if _label_key(sheet) == "01plantbasis":
+            plant_basis_fields.append(item)
         if item.get("parameter") in {
             *_COMPONENTS,
             "gas_flow_rate",
@@ -910,14 +1001,26 @@ def _stream_candidates(parameters: list[dict[str, Any]], sheet_summaries: list[d
                 or (item.get("raw_value") if item.get("parameter") == "stream_name" else "")
                 or ""
             ).strip()
-            sheet = str(item.get("source", {}).get("worksheet") or "")
             if stream_name:
                 groups[(sheet, stream_name)].append(item)
-            elif re.search(r"plant|fluegas|emission", _label_key(sheet)):
+            elif re.search(r"plant|fluegas|emission", _label_key(sheet)) and _label_key(sheet) != "01plantbasis":
                 groups[(sheet, "detected flue-gas section")].append(item)
 
     candidates = []
     for (sheet, label), fields in groups.items():
+        if plant_basis_fields and _label_key(sheet) == "01fluegascomp":
+            target_basis = "wet" if "wet" in label.casefold() else "dry"
+            augmented = list(fields)
+            for pfield in plant_basis_fields:
+                param = pfield.get("parameter")
+                raw_label = str(pfield.get("label") or "").casefold()
+                if param in {"normal_gas_flow_rate", "actual_gas_flow_rate"}:
+                    if target_basis == "wet" and "wet" not in raw_label:
+                        continue
+                    if target_basis == "dry" and "dry" not in raw_label:
+                        continue
+                augmented.append(pfield)
+            fields = augmented
         by_parameter: dict[str, list[dict[str, Any]]] = defaultdict(list)
         for field in fields:
             by_parameter[field["parameter"]].append(field)
@@ -994,7 +1097,13 @@ def _stream_candidates(parameters: list[dict[str, Any]], sheet_summaries: list[d
             str(item.get("raw_value") or "").strip().casefold()
             for item in by_parameter.get("composition_complete", [])
         ]
-        composition_complete = any(value in {"true", "yes", "complete", "all components"} for value in complete_values)
+        reconciled_note = any(
+            "reconciled to 1.000000" in str(item.get("basis") or "").casefold()
+            for item in component_fields
+        )
+        composition_complete = reconciled_note or any(
+            value in {"true", "yes", "complete", "all components"} for value in complete_values
+        )
         reasons = []
         if not industry_code:
             reasons.append("A supported industry could not be identified from the uploaded project data.")
@@ -1011,7 +1120,13 @@ def _stream_candidates(parameters: list[dict[str, Any]], sheet_summaries: list[d
         else:
             if not composition_complete:
                 reasons.append("Composition closure is only apparent; the workbook does not state that all components are included.")
-        if classification != "user_input":
+        master_basis_wet = (
+            _label_key(sheet) == "01fluegascomp"
+            and basis == "wet"
+            and any(item.get("classification") == "user_input" for item in flow_fields)
+            and reconciled_note
+        )
+        if classification != "user_input" and not master_basis_wet:
             reasons.append(f"Source classification is {classification}; it is retained as a candidate, not active plant data.")
         if not explicit_stream_name:
             reasons.append("No explicit stream name was supplied; the worksheet section is retained as a candidate only.")
@@ -1019,7 +1134,7 @@ def _stream_candidates(parameters: list[dict[str, Any]], sheet_summaries: list[d
             explicit_stream_name
             and industry_code is not None
             and basis in {"wet", "dry"}
-            and classification == "user_input"
+            and (classification == "user_input" or master_basis_wet)
             and bool(flow_fields)
             and any(item["parameter"] == "co2_mole_fraction" and item.get("normalized_value") is not None for item in component_fields)
             and composition_sum is not None
@@ -1158,6 +1273,46 @@ def interpret_engineering_data(
                 formula_book.close()
             if value_book is not None:
                 value_book.close()
+    elif file_format == "json":
+        try:
+            payload = json.loads(content.decode("utf-8-sig"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as error:
+            raise EngineeringDataExtractionError("JSON extraction requires valid UTF-8 JSON data.") from error
+        rows = [[ "Input", "Value", "Unit", "Context" ]]
+        def _flatten_json(obj: Any, prefix: str = "") -> None:
+            if isinstance(obj, dict):
+                for key, val in obj.items():
+                    next_key = f"{prefix}.{key}" if prefix else str(key)
+                    if isinstance(val, dict):
+                        _flatten_json(val, next_key)
+                    elif isinstance(val, list):
+                        rows.append([str(key), json.dumps(val), None, f"json:{next_key}"])
+                    else:
+                        inferred_unit = None
+                        lk = str(key).casefold()
+                        if lk.endswith("_c"): inferred_unit = "°C"
+                        elif lk.endswith("_mol_kg"): inferred_unit = "mol/kg"
+                        elif lk.endswith("_kj_mol"): inferred_unit = "kJ/mol"
+                        elif lk.endswith("_s"): inferred_unit = "s"
+                        elif lk.endswith("_m_s"): inferred_unit = "m/s"
+                        elif lk.endswith("_m"): inferred_unit = "m"
+                        elif lk.endswith("_kwh"): inferred_unit = "USD/kWh" if "price" in lk else "kWh"
+                        elif lk.endswith("_gj"): inferred_unit = "USD/GJ" if "price" in lk else "GJ"
+                        elif lk.endswith("_usd"): inferred_unit = "USD"
+                        elif lk.endswith("_usd_year"): inferred_unit = "USD/year"
+                        elif lk.endswith("_years"): inferred_unit = "years"
+                        elif lk.endswith("_per_year"): inferred_unit = "h/year"
+                        elif lk.endswith("_mol_mol"): inferred_unit = "mol/mol"
+                        elif lk.endswith("_fraction"): inferred_unit = "fraction"
+                        elif lk.endswith("_tonne_captured"): inferred_unit = "kWh/t CO2 captured" if "electricity" in lk else "MJ/t CO2 captured"
+                        rows.append([str(key).replace("_", " "), val, inferred_unit, f"json:{next_key}"])
+        if isinstance(payload, dict):
+            _flatten_json(payload)
+        else:
+            rows.append(["records", json.dumps(payload), None, "json:root"])
+        paired_rows = [(idx, row, [False] * len(row)) for idx, row in enumerate(rows, start=1)]
+        workbook_context += " " + filename
+        worksheet_rows.append((Path(filename).stem, paired_rows, []))
     else:
         raise EngineeringDataExtractionError(f"Unsupported engineering data format: {file_format}.")
 

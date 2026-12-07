@@ -23,7 +23,7 @@ class Dataset(Base):
     __tablename__ = "datasets"
     __table_args__ = (
         CheckConstraint(
-            "file_format IN ('csv', 'xlsx')",
+            "file_format IN ('csv', 'xlsx', 'json')",
             name="ck_datasets_file_format",
         ),
         CheckConstraint(

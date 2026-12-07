@@ -37,25 +37,25 @@
 }
 
 .mof-plant3d-root[data-theme="light"] {
-  --mof-bg-main: #f8fafc;
-  --mof-bg-nav: #eef2f6;
+  --mof-bg-main: #f4f7fc;
+  --mof-bg-nav: #ffffff;
   --mof-bg-panel: #ffffff;
   --mof-bg-card: #ffffff;
   --mof-bg-input: #f8fafc;
   --mof-bg-overlay: rgba(255, 255, 255, 0.94);
-  --mof-border: #cbd5e1;
-  --mof-text-main: #0f172a;
-  --mof-text-muted: #475569;
-  --mof-accent: #0d9488;
-  --mof-accent-strong: #0284c7;
-  --mof-btn-hover: #e2e8f0;
-  --mof-shadow: 0 8px 22px rgba(15, 23, 42, 0.08);
-  --mof-green: #16a34a;
+  --mof-border: #dce4f0;
+  --mof-text-main: #172b4d;
+  --mof-text-muted: #64748b;
+  --mof-accent: #16856e;
+  --mof-accent-strong: #315ee8;
+  --mof-btn-hover: #eef5ff;
+  --mof-shadow: 0 10px 26px rgba(16, 42, 86, 0.10);
+  --mof-green: #16856e;
   --mof-red: #dc2626;
-  --mof-amber: #d97706;
+  --mof-amber: #d28a2e;
   --mof-cyan: #0891b2;
-  --mof-eq-bg: #f1f5f9;
-  --mof-eq-text: #0f172a;
+  --mof-eq-bg: #f4f7fc;
+  --mof-eq-text: #172b4d;
 }
 
 .mof-plant3d-root {
@@ -299,32 +299,53 @@
 }
 
 .mof-plant3d-root .legend-box {
-  bottom: 10px;
-  left: 10px;
-  max-height: calc(100% - 66px);
-  overflow-y: auto;
+  bottom: 12px;
+  left: 12px;
+  max-width: 440px;
+  padding: 8px 11px;
+}
+
+.mof-plant3d-root .legend-box__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+
+.mof-plant3d-root .legend-reset-btn {
+  padding: 2px 8px;
+  font-size: 0.7rem;
+}
+
+.mof-plant3d-root .legend-items-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, auto));
+  gap: 4px 12px;
 }
 
 .mof-plant3d-root .legend-item {
   display: flex;
   align-items: center;
-  gap: 7px;
-  margin: 2px 0;
+  gap: 6px;
+  margin: 0;
+  font-size: 0.71rem;
+  white-space: nowrap;
 }
 
 .mof-plant3d-root .dot {
-  width: 9px;
-  height: 9px;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
   display: inline-block;
   flex-shrink: 0;
 }
 
 .mof-plant3d-root .inspector-box {
-  top: 10px;
-  right: 10px;
-  width: 256px;
-  max-height: calc(100% - 20px);
+  top: 12px;
+  right: 12px;
+  width: 236px;
+  max-height: calc(100% - 24px);
   overflow-y: auto;
 }
 

@@ -25,7 +25,7 @@ MAX_DATASET_ROWS = 1_000_000
 MAX_DATASET_COLUMNS = 4_096
 MAX_XLSX_UNCOMPRESSED_BYTES = 250 * 1024 * 1024
 PREVIEW_ROW_LIMIT = 12
-_SAFE_STORAGE_NAME = re.compile(r"^[0-9a-f]{32}\.(csv|xlsx)$")
+_SAFE_STORAGE_NAME = re.compile(r"^[0-9a-f]{32}\.(csv|xlsx|json)$")
 
 
 class DatasetContentError(ValueError):
@@ -313,6 +313,36 @@ def inspect_xlsx(content: bytes) -> dict[str, Any]:
         workbook.close()
 
 
+def inspect_json(content: bytes) -> dict[str, Any]:
+    try:
+        text = content.decode("utf-8-sig")
+    except UnicodeDecodeError as error:
+        raise DatasetContentError("The JSON file must be valid UTF-8.") from error
+    try:
+        payload = json.loads(text)
+    except json.JSONDecodeError as error:
+        raise DatasetContentError("The JSON file is malformed.") from error
+    if isinstance(payload, dict):
+        rows: list[tuple[Any, Any]] = []
+        def _collect(obj: Any, prefix: str = "") -> None:
+            if isinstance(obj, dict):
+                for key, val in obj.items():
+                    path = f"{prefix}.{key}" if prefix else str(key)
+                    if isinstance(val, dict):
+                        _collect(val, path)
+                    else:
+                        rows.append((path, json.dumps(val) if isinstance(val, list) else val))
+        _collect(payload)
+        if not rows:
+            raise DatasetContentError("The JSON object contains no engineering fields.")
+        return _analyze_rows(["Parameter", "Value"], rows, infer_csv_strings=False)
+    if isinstance(payload, list) and payload and all(isinstance(item, dict) for item in payload):
+        headers = list(dict.fromkeys(key for row in payload for key in row.keys()))
+        rows = [tuple(row.get(key) for key in headers) for row in payload]
+        return _analyze_rows(headers, rows, infer_csv_strings=False)
+    raise DatasetContentError("The JSON dataset must be a non-empty JSON object or array of objects.")
+
+
 def get_storage_root(settings: Settings) -> Path:
     configured_root = settings.dataset_storage_dir.expanduser()
     if not configured_root.is_absolute():
@@ -339,7 +369,7 @@ def store_dataset_file(
     file_format: str,
     content: bytes,
 ) -> tuple[str, Path]:
-    if file_format not in {"csv", "xlsx"}:
+    if file_format not in {"csv", "xlsx", "json"}:
         raise DatasetStorageError("The dataset file format is invalid.")
     root = get_storage_root(settings)
     root.mkdir(parents=True, exist_ok=True)

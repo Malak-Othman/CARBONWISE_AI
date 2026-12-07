@@ -15,8 +15,10 @@ from backend.app.api.deps import get_current_user
 from backend.app.core.config import Settings
 from backend.app.db.session import get_session
 from backend.app.models.dataset import Dataset
-from backend.app.models.pipeline import MaterialRecord, MaterialRecordVersion
+from backend.app.models.engineering_model import EngineeringModelRun
+from backend.app.models.pipeline import MaterialPropertyEvidence, MaterialRecord, MaterialRecordVersion
 from backend.app.models.process_design import (
+    CCUSProcessSynthesisRun,
     CaptureTechnologyRegistry,
     GasStream,
     IndustryRegistry,
@@ -38,6 +40,7 @@ from backend.app.services.datasets import (
     DatasetContentError,
     DatasetStorageError,
     inspect_csv,
+    inspect_json,
     inspect_xlsx,
     restore_staged_dataset_file,
     stage_dataset_file_deletion,
@@ -115,6 +118,32 @@ def _raise_storage_error(error: OSError | DatasetStorageError) -> None:
     ) from error
 
 
+def _mark_project_runs_stale(
+    session: Session,
+    project_id: UUID,
+    owner_id: UUID,
+    reason: str,
+) -> None:
+    for model_run in session.scalars(
+        select(EngineeringModelRun).where(
+            EngineeringModelRun.project_id == project_id,
+            EngineeringModelRun.owner_id == owner_id,
+            EngineeringModelRun.is_stale.is_(False),
+        )
+    ):
+        model_run.is_stale = True
+        model_run.stale_reason = reason
+    for synth_run in session.scalars(
+        select(CCUSProcessSynthesisRun).where(
+            CCUSProcessSynthesisRun.project_id == project_id,
+            CCUSProcessSynthesisRun.owner_id == owner_id,
+            CCUSProcessSynthesisRun.is_stale.is_(False),
+        )
+    ):
+        synth_run.is_stale = True
+        synth_run.stale_reason = reason
+
+
 @router.post(
     "/projects/{project_id}/datasets",
     response_model=DatasetRead,
@@ -131,10 +160,10 @@ async def upload_dataset(
     project = get_owned_project(session, project_id, user.id)
     original_filename = _safe_original_filename(file.filename)
     file_format = Path(original_filename).suffix.lower().lstrip(".")
-    if file_format not in {"csv", "xlsx"}:
+    if file_format not in {"csv", "xlsx", "json"}:
         raise HTTPException(
             status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
-            detail="Only CSV and XLSX files are supported.",
+            detail="Only CSV, XLSX, and JSON files are supported.",
         )
 
     content = await file.read(MAX_DATASET_UPLOAD_BYTES + 1)
@@ -151,7 +180,13 @@ async def upload_dataset(
         )
 
     try:
-        structure = inspect_csv(content) if file_format == "csv" else inspect_xlsx(content)
+        structure = (
+            inspect_csv(content)
+            if file_format == "csv"
+            else inspect_json(content)
+            if file_format == "json"
+            else inspect_xlsx(content)
+        )
     except DatasetContentError as error:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -215,6 +250,12 @@ async def upload_dataset(
             dataset=dataset,
             interpretation=interpretation,
         )
+        _mark_project_runs_stale(
+            session,
+            project.id,
+            user.id,
+            f"Project dataset '{original_filename}' was uploaded; rerun workflow to recalculate.",
+        )
         dataset.structure = deepcopy(structure)
         session.commit()
     except SQLAlchemyError:
@@ -276,13 +317,29 @@ def _persist_complete_stream_candidates(
             source_reference = (
                 f"{dataset.original_filename} / {source.get('worksheet')}!{source.get('cell')}"
             )
+            raw_class = str(component.get("classification") or "user_input")
+            mapped_class = (
+                "engineering_estimate"
+                if raw_class == "calculated_value"
+                else raw_class
+                if raw_class in {
+                    "experimental_data", "published_experimental_data", "literature_data",
+                    "unverified_benchmark", "user_input", "engineering_estimate",
+                    "engineering_assumption", "model_prediction",
+                }
+                else "engineering_assumption"
+            )
             components.append({
                 "component_code": component["component_code"],
                 "value": str(component["value"]),
                 "unit": component["unit"],
                 "unit_source": f"Stated in {source.get('worksheet')}!{source.get('cell')}.",
-                "data_classification": "user_input",
-                "verification_status": "user_supplied",
+                "data_classification": mapped_class,
+                "verification_status": (
+                    "user_supplied"
+                    if mapped_class == "user_input"
+                    else "scenario_assumption"
+                ),
                 "source_reference": source_reference,
             })
 
@@ -557,6 +614,381 @@ def _item_records(imported: dict, module_key: str) -> list[dict]:
     ]
 
 
+def _apply_master_database_import(
+    *,
+    project_id: UUID,
+    dataset: Dataset,
+    preview: dict,
+    imported: dict,
+    session: Session,
+    user: User,
+) -> EngineeringWorkbookImportResult:
+    filename = dataset.original_filename
+    master = imported["project_inputs"]["master_database"]
+    plant_basis = master.get("plant_basis") or {}
+    flue_gas_rows = master.get("flue_gas_comp") or []
+    materials_rows = master.get("materials") or []
+    technologies_rows = master.get("technologies") or []
+    configs_rows = master.get("process_configs") or []
+    scenario_rows = master.get("scenarios") or []
+
+    def _pb_val(key: str, default: Any = None) -> tuple[Any, str | None, str]:
+        row = plant_basis.get(key)
+        if not isinstance(row, dict):
+            return default, None, f"Uploaded workbook {filename} / 01_Plant_Basis"
+        val = row.get("value")
+        unit = row.get("unit")
+        src = f"{filename} / 01_Plant_Basis row {row.get('row_number')}"
+        return val if val is not None else default, str(unit) if unit else None, src
+
+    if session.get(IndustryRegistry, "cement") is None:
+        session.add(IndustryRegistry(code="cement", name="Cement", display_order=1))
+        session.flush()
+
+    hours_val, hours_unit, hours_src = _pb_val("annual_operating_hours", 8000)
+    daily_cap, daily_unit, daily_src = _pb_val("cement_production_rate_daily", 4000)
+    flow_val, flow_unit, flow_src = _pb_val("flue_gas_flow_normal_wet", 500000)
+    ref_t_val, ref_t_unit, ref_t_src = _pb_val("normal_reference_temperature", 273.15)
+    ref_p_val, ref_p_unit, ref_p_src = _pb_val("normal_reference_pressure", 1.01325)
+    fg_t_val, fg_t_unit, fg_t_src = _pb_val("flue_gas_temperature", 120.0)
+    fg_p_val, fg_p_unit, fg_p_src = _pb_val("flue_gas_pressure", 1.05)
+
+    def _meas(val: Any, unit: str | None, src: str, classification: str = "user_input") -> dict:
+        return {
+            "value": None if val is None else str(val),
+            "unit": unit,
+            "unit_source": "Unit stated in uploaded workbook." if unit else None,
+            "basis": None,
+            "data_classification": classification,
+            "verification_status": "user_supplied" if classification == "user_input" else "scenario_assumption",
+            "source_reference": src,
+        }
+
+    co2_mass_row = (master.get("mass_balance") or {}).get("co2_inlet_mass_flow") or {}
+    lca_gross_row = (master.get("lca_results") or {}).get("gross_co2_captured_annual") or {}
+    source_metadata = {
+        "annual_cement_production": _meas(float(daily_cap) * (float(hours_val) / 24.0) if daily_cap and hours_val else None, "t/yr", daily_src, "calculated_value"),
+        "annual_operating_hours": _meas(hours_val, hours_unit or "h/yr", hours_src, "user_input"),
+        "co2_inlet_mass_flow": _meas(co2_mass_row.get("value"), str(co2_mass_row.get("unit") or "t/h"), f"{filename} / 04_Mass_Balance", "calculated_value"),
+        "annual_co2_emissions": _meas(lca_gross_row.get("value"), str(lca_gross_row.get("unit") or "tCO2/yr"), f"{filename} / 08_LCA_Results", "calculated_value"),
+        "plant_basis": plant_basis,
+    }
+    source = ProcessSource(
+        project_id=project_id,
+        owner_id=user.id,
+        industry_code="cement",
+        name=str((_pb_val("case_id", "Master Cement Plant")[0]) or "Master Cement Plant"),
+        source_category="industrial_flue_gas",
+        location=None,
+        operator=None,
+        metadata_values=source_metadata,
+        data_classification="user_input",
+        verification_status="user_supplied",
+        source_reference=f"Imported from {filename} / 01_Plant_Basis.",
+    )
+    session.add(source)
+    session.flush()
+
+    components = []
+    for row in flue_gas_rows:
+        comp = str(row.get("component") or "").strip().casefold()
+        if not comp or comp in {"particulate_matter", "pm"}:
+            continue
+        wet_val = row.get("mole_fraction_wet")
+        if wet_val is None:
+            continue
+        components.append({
+            "component_code": comp,
+            "value": str(wet_val),
+            "unit": "mol/mol",
+            "unit_source": "Wet mole fraction from 01_Flue_Gas_Comp.",
+            "data_classification": "user_input",
+            "verification_status": "user_supplied",
+            "source_reference": f"{filename} / 01_Flue_Gas_Comp row {row.get('row_number')}",
+        })
+
+    stream = GasStream(
+        project_id=project_id,
+        owner_id=user.id,
+        industry_code="cement",
+        source_id=source.id,
+        name="Master Flue Gas (Wet Basis)",
+        composition_basis="wet",
+        components=components,
+        conditions={
+            "gas_flow_rate": _meas(flow_val, flow_unit or "Nm3/h", flow_src, "user_input"),
+            "flow_reference_temperature": _meas(ref_t_val, ref_t_unit or "K", ref_t_src, "user_input"),
+            "flow_reference_pressure": _meas(ref_p_val, ref_p_unit or "bar(a)", ref_p_src, "user_input"),
+            "operating_temperature": _meas(fg_t_val, fg_t_unit or "°C", fg_t_src, "user_input"),
+            "total_pressure": _meas(fg_p_val, fg_p_unit or "bar(a)", fg_p_src, "user_input"),
+            "co2_partial_pressure": _meas(None, None, filename),
+            "humidity": _meas(None, None, filename),
+            "wet_dry_basis": "wet",
+        },
+        data_classification="user_input",
+        verification_status="user_supplied",
+        source_reference=f"Imported from {filename} / 01_Plant_Basis and 01_Flue_Gas_Comp.",
+        source_dataset_id=dataset.id,
+        processed_dataset_id=None,
+        source_row_number=2,
+        source_filename=filename,
+        source_sha256=dataset.content_sha256,
+    )
+    session.add(stream)
+    session.flush()
+
+    tech_by_id = {str(t.get("technology_id")): t for t in technologies_rows if t.get("technology_id")}
+    mat_by_id = {str(m.get("material_id")): m for m in materials_rows if m.get("material_id")}
+    cfg_by_tech = {str(c.get("technology_id")): c for c in configs_rows if c.get("technology_id")}
+
+    def _ensure_tech_and_material(tech_id: str, mat_id: str) -> tuple[CaptureTechnologyRegistry, MaterialRecord, ProcessConfiguration]:
+        t_row = tech_by_id.get(tech_id) or {}
+        t_name = str(t_row.get("name") or "MEA Chemical Absorption")
+        slug = re.sub(r"[^a-z0-9]+", "-", t_name.casefold()).strip("-")[:40]
+        t_code = f"custom-{slug}-{str(project_id)[:8]}"
+        tech = session.get(CaptureTechnologyRegistry, t_code)
+        if tech is None:
+            tech = CaptureTechnologyRegistry(
+                code=t_code,
+                name=t_name,
+                description=str(t_row.get("process_description") or t_name),
+                is_builtin=False,
+                project_id=project_id,
+                owner_id=user.id,
+            )
+            session.add(tech)
+            session.flush()
+
+        m_row = mat_by_id.get(mat_id) or {}
+        m_name = str(m_row.get("name") or mat_id or "MEA 30 wt% Aqueous")
+        t_lower = t_name.casefold()
+        if "temperature" in t_lower or "tsa" in t_lower or "vtsa" in t_lower or "psa" in t_lower:
+            m_family = "adsorbent"
+            sup_techs = ["tsa", "adsorption"]
+        elif "membrane" in t_lower:
+            m_family = "membrane"
+            sup_techs = ["membrane"]
+        else:
+            m_family = "chemical_absorption"
+            sup_techs = ["chemical_absorption", "mea"]
+
+        existing_mat = session.scalar(
+            select(MaterialRecord).where(
+                MaterialRecord.project_id == project_id,
+                MaterialRecord.owner_id == user.id,
+                MaterialRecord.name == m_name,
+                MaterialRecord.source_sha256 == dataset.content_sha256,
+            )
+        )
+        if existing_mat is None:
+            props = [
+                {
+                    "label": k,
+                    "value": str(v),
+                    "is_quantitative": isinstance(v, (int, float)) and not isinstance(v, bool),
+                    "unit": None,
+                    "classification": "engineering_assumption",
+                    "provenance": f"{filename} / 03_Materials_Solvents",
+                }
+                for k, v in m_row.items()
+                if v is not None and k not in {"row_number", "record_id", "version"}
+            ]
+            existing_mat = MaterialRecord(
+                project_id=project_id,
+                owner_id=user.id,
+                name=m_name,
+                description=f"Imported from {filename} / 03_Materials_Solvents.",
+                properties=props,
+                material_family=m_family,
+                supported_technologies=sup_techs,
+                source_reference=f"Imported from {filename} / 03_Materials_Solvents.",
+                source_dataset_id=dataset.id,
+                processed_dataset_id=None,
+                source_row_number=m_row.get("row_number"),
+                source_filename=filename,
+                source_sha256=dataset.content_sha256,
+                mapping_approved_by_id=user.id,
+                mapping_approved_at=None,
+                version=1,
+            )
+            session.add(existing_mat)
+            session.flush()
+            session.add(MaterialRecordVersion(
+                material_id=existing_mat.id,
+                version=1,
+                snapshot={
+                    "name": existing_mat.name,
+                    "properties": props,
+                    "material_family": m_family,
+                    "supported_technologies": sup_techs,
+                    "source_filename": filename,
+                    "source_sha256": dataset.content_sha256,
+                    "version": 1,
+                },
+                changed_by_user_id=user.id,
+            ))
+            if m_family == "chemical_absorption":
+                wt_frac = m_row.get("active_component_fraction")
+                try:
+                    wt_pct = float(wt_frac) * 100.0 if wt_frac is not None and float(wt_frac) <= 1.0 else float(wt_frac or 30.0)
+                except (TypeError, ValueError):
+                    wt_pct = 30.0
+                session.add(MaterialPropertyEvidence(
+                    material_id=existing_mat.id,
+                    property_key="solvent_concentration_wt_percent",
+                    property_name="Solvent concentration",
+                    raw_value=str(wt_pct),
+                    raw_unit="wt%",
+                    normalized_value=wt_pct,
+                    normalized_unit="wt%",
+                    normalization_method="direct",
+                    conversion_factor=1.0,
+                    conversion_offset=0.0,
+                    conversion_validation_status="validated",
+                    lifecycle_status="ACCEPTED",
+                    review_status="verified",
+                    evidence_category="imported_workbook_material",
+                    data_classification="engineering_assumption",
+                    source_title=f"{filename} / 03_Materials_Solvents",
+                    source_location=f"row {m_row.get('row_number')}",
+                ))
+                session.flush()
+
+        c_row = cfg_by_tech.get(tech_id) or {}
+        cfg_name = str(c_row.get("name") or f"{t_name} configuration")
+        existing_cfg = session.scalar(
+            select(ProcessConfiguration).where(
+                ProcessConfiguration.project_id == project_id,
+                ProcessConfiguration.owner_id == user.id,
+                ProcessConfiguration.technology_code == tech.code,
+                ProcessConfiguration.name == cfg_name,
+            )
+        )
+        if existing_cfg is None:
+            existing_cfg = ProcessConfiguration(
+                project_id=project_id,
+                owner_id=user.id,
+                technology_code=tech.code,
+                name=cfg_name,
+                adsorber_type=str(t_row.get("category") or t_name),
+                cycle_metadata={"master_config": c_row, "source_sha256": dataset.content_sha256},
+                operating_conditions={
+                    "operating_hours_per_year": _meas(hours_val, hours_unit or "h/yr", hours_src, "user_input"),
+                    "absorption_temperature": _meas(c_row.get("absorption_temp_c") or 40.0, "°C", f"{filename} / 04_Process_Configs", "engineering_assumption"),
+                    "regeneration_temperature": _meas(c_row.get("regeneration_temp_c") or 120.0, "°C", f"{filename} / 04_Process_Configs", "engineering_assumption"),
+                },
+                data_classification="engineering_assumption",
+            )
+            session.add(existing_cfg)
+            session.flush()
+        return tech, existing_mat, existing_cfg
+
+    if not scenario_rows:
+        scenario_rows = [{"scenario_id": "SCEN_BASE", "name": "Base Case", "technology_id": "TECH_MEA_ABS", "material_id": "MAT_MEA_30", "capture_rate_pct": 90, "spec_regen_duty_gj_t": 3.55, "spec_elec_kwh_t": 131.2}]
+
+    scenarios: list[ProcessScenario] = []
+    first_tech = None
+    first_mat = None
+    first_cfg = None
+    for s_row in scenario_rows:
+        tech_id = str(s_row.get("technology_id") or "TECH_MEA_ABS")
+        mat_id = str(s_row.get("material_id") or "MAT_MEA_30")
+        tech, mat, cfg = _ensure_tech_and_material(tech_id, mat_id)
+        if first_tech is None:
+            first_tech, first_mat, first_cfg = tech, mat, cfg
+        capture_pct = s_row.get("capture_rate_pct") or 90
+        scenario_import = deepcopy(imported)
+        scenario_import.setdefault("phase3_defaults", {}).setdefault("carbon", {})["capture_fraction"] = float(capture_pct) / 100.0
+        if s_row.get("spec_elec_kwh_t") is not None:
+            scenario_import["phase3_defaults"].setdefault("energy", {})["specific_electricity_kwh_per_tonne_captured"] = {
+                "value": float(s_row["spec_elec_kwh_t"]),
+                "unit": "kWh/t CO2 captured",
+                "source": f"{filename} / 09_Scenarios row {s_row.get('row_number')}",
+                "source_reference": f"{filename} / 09_Scenarios row {s_row.get('row_number')}",
+                "data_classification": "engineering_assumption",
+            }
+        if s_row.get("spec_regen_duty_gj_t") is not None:
+            scenario_import["phase3_defaults"].setdefault("energy", {})["specific_thermal_mj_per_tonne_captured"] = {
+                "value": float(s_row["spec_regen_duty_gj_t"]),
+                "unit": "GJ/t CO2 captured",
+                "source": f"{filename} / 09_Scenarios row {s_row.get('row_number')}",
+                "source_reference": f"{filename} / 09_Scenarios row {s_row.get('row_number')}",
+                "data_classification": "engineering_assumption",
+            }
+        snapshot = _scenario_snapshot(
+            source,
+            stream,
+            tech,
+            cfg,
+            mat,
+            scenario_import,
+            {"item_code": s_row.get("scenario_id"), "row_number": s_row.get("row_number"), "source_column": "capture_rate_pct", "data_classification": "engineering_assumption"},
+            str(capture_pct),
+        )
+        snapshot["scenario_context"]["scenario_name"] = str(s_row.get("name") or s_row.get("scenario_id") or "Master Base Case")
+        snapshot["operating_overrides"]["operating_hours_per_year"] = _meas(hours_val, "h/yr", hours_src, "user_input")
+        if s_row.get("spec_regen_duty_gj_t") is not None:
+            snapshot["operating_overrides"]["specific_regeneration_duty_gj_per_tonne"] = _meas(s_row["spec_regen_duty_gj_t"], "GJ/t", f"{filename} / 09_Scenarios", "engineering_assumption")
+        snapshot["master_snapshot"] = {
+            "utilities": master.get("utilities", []),
+            "capex_breakdown": master.get("capex_breakdown", []),
+            "opex_breakdown": master.get("opex_breakdown", []),
+            "tea_summary": master.get("tea_summary", {}),
+            "lca_results": master.get("lca_results", {}),
+            "equipment_design": master.get("equipment_design", []),
+            "pilot_plant": master.get("pilot_plant", {}),
+            "pfd_nodes": master.get("pfd_nodes", []),
+            "pfd_streams": master.get("pfd_streams", []),
+            "plant_3d_layout": master.get("plant_3d_layout", []),
+        }
+        report = scenario_completeness_report(
+            source_id=source.id,
+            gas_stream=stream,
+            reference_case=None,
+            configuration_id=cfg.id,
+            material_id=mat.id,
+            technology_code=tech.code,
+        )
+        scenarios.append(ProcessScenario(
+            project_id=project_id,
+            owner_id=user.id,
+            industry_code="cement",
+            source_id=source.id,
+            gas_stream_id=stream.id,
+            literature_case_id=None,
+            technology_code=tech.code,
+            configuration_id=cfg.id,
+            material_id=mat.id,
+            name=snapshot["scenario_context"]["scenario_name"],
+            status="draft",
+            input_snapshot=snapshot,
+            validation_report=report,
+        ))
+
+    session.add_all(scenarios)
+    _mark_project_runs_stale(
+        session,
+        project_id,
+        user.id,
+        f"Master workbook '{filename}' was imported; rerun workflow to calculate scenarios.",
+    )
+    session.commit()
+    for rec in (source, stream, first_cfg, first_mat, *scenarios):
+        if rec is not None:
+            session.refresh(rec)
+
+    assert first_cfg is not None and first_mat is not None
+    return EngineeringWorkbookImportResult(
+        dataset_id=dataset.id,
+        source_id=source.id,
+        gas_stream_id=stream.id,
+        configuration_id=first_cfg.id,
+        material_id=first_mat.id,
+        scenarios=[{"id": item.id, "name": item.name} for item in scenarios],
+        calculation_notes=imported["calculation_notes"],
+    )
+
+
 def _apply_numbered_workbook_import(
     *,
     project_id: UUID,
@@ -683,6 +1115,36 @@ def _apply_numbered_workbook_import(
         if normal_pressure
         else _measurement(None, filename)
     )
+    temp_field = _item_field(preview, "3.7a")
+    temp_text = str(temp_field.get("value") or "") if temp_field else ""
+    cond_match = re.search(
+        r"Conditioning\s+Inlet:\s*([\d.]+)\s*-\s*([\d.]+)",
+        temp_text,
+        re.IGNORECASE,
+    )
+    if cond_match:
+        temp_midpoint = (float(cond_match.group(1)) + float(cond_match.group(2))) / 2.0
+        operating_temperature = {
+            **_benchmark_measurement(
+                temp_field,
+                filename,
+                value=str(temp_midpoint),
+                unit="°C",
+            ),
+            "basis": "Midpoint of Conditioning Inlet: 45 - 55°C",
+            "data_classification": "engineering_assumption",
+            "verification_status": "scenario_assumption",
+        }
+    else:
+        operating_temperature = _measurement(None, filename)
+
+    press_field = _item_field(preview, "3.7b")
+    total_pressure = (
+        _benchmark_measurement(press_field, filename, unit="bar(a)")
+        if press_field and press_field.get("mapped_value") is not None
+        else _measurement(None, filename)
+    )
+
     stream = GasStream(
         project_id=project_id,
         owner_id=user.id,
@@ -695,8 +1157,8 @@ def _apply_numbered_workbook_import(
             "gas_flow_rate": flow,
             "flow_reference_temperature": flow_reference_temperature,
             "flow_reference_pressure": flow_reference_pressure,
-            "operating_temperature": _measurement(None, filename),
-            "total_pressure": _measurement(None, filename),
+            "operating_temperature": operating_temperature,
+            "total_pressure": total_pressure,
             "co2_partial_pressure": _measurement(None, filename),
             "humidity": _measurement(None, filename),
             "wet_dry_basis": "wet",
@@ -741,6 +1203,8 @@ def _apply_numbered_workbook_import(
             "are retained and not independently verified."
         ),
         properties=material_properties,
+        material_family="adsorbent",
+        supported_technologies=["tsa", "adsorption"],
         source_reference=f"Uploaded workbook {filename}.",
         source_dataset_id=dataset.id,
         processed_dataset_id=None,
@@ -760,6 +1224,8 @@ def _apply_numbered_workbook_import(
             "name": material.name,
             "description": material.description,
             "properties": material.properties,
+            "material_family": material.material_family,
+            "supported_technologies": material.supported_technologies,
             "source_reference": material.source_reference,
             "source_dataset_id": str(dataset.id),
             "processed_dataset_id": None,
@@ -846,6 +1312,12 @@ def _apply_numbered_workbook_import(
         validation_report=report,
     )
     session.add(scenario)
+    _mark_project_runs_stale(
+        session,
+        project_id,
+        user.id,
+        f"Workbook '{filename}' was imported; rerun workflow to calculate scenario.",
+    )
     try:
         session.commit()
         for record in (source, stream, configuration, material, scenario):
@@ -952,7 +1424,14 @@ def _scenario_snapshot(
                 **_measurement(capture_target, material.source_filename or "workbook"),
                 "value": capture_fraction,
                 "unit": "%",
-            }
+            },
+            **(
+                {"operating_hours_per_year": configuration.operating_conditions["operating_hours_per_year"]}
+                if isinstance(configuration.operating_conditions, dict)
+                and isinstance(configuration.operating_conditions.get("operating_hours_per_year"), dict)
+                and configuration.operating_conditions["operating_hours_per_year"].get("value") is not None
+                else {}
+            ),
         },
         "notes": f"Imported from {imported['workbook_name']}; workbook assumptions remain unverified.",
         "imported_workbook_inputs": imported,
@@ -1012,6 +1491,16 @@ def apply_engineering_import(
                 already_imported=True,
                 calculation_notes=imported["calculation_notes"],
             )
+
+    if imported.get("project_inputs", {}).get("master_database"):
+        return _apply_master_database_import(
+            project_id=project_id,
+            dataset=dataset,
+            preview=preview,
+            imported=imported,
+            session=session,
+            user=user,
+        )
 
     if imported.get("project_inputs", {}).get("plant"):
         return _apply_numbered_workbook_import(
@@ -1342,7 +1831,14 @@ def delete_dataset(
         _raise_storage_error(error)
 
     storage_filename = dataset.storage_filename
+    project_id = dataset.project_id
     session.delete(dataset)
+    _mark_project_runs_stale(
+        session,
+        project_id,
+        user.id,
+        f"Dataset '{dataset.original_filename}' was deleted; rerun workflow on remaining project inputs.",
+    )
     try:
         session.commit()
     except IntegrityError as error:

@@ -122,12 +122,12 @@ const navigation: NavItem[] = [
 ];
 
 const descriptions: Record<PageId, string> = {
-  overview: "A considered starting point for your carbon capture research.",
+  overview: "Live carbon capture performance, scenario readiness, economics, and process topology.",
   projects: "Create and organize account-owned project workspaces.",
-  dataset: "Upload and inspect project-owned CSV and Excel files.",
+  dataset: "Upload and inspect CSV, Excel, and JSON datasets with traceable engineering provenance.",
   technology: "Compare capture technologies against project conditions and evidence.",
   materials: "Compare qualified and candidate capture materials.",
-  process: "Shape adsorption process configurations and operating assumptions.",
+  process: "Configure process inputs, inspect interactive PFDs, and review persisted equipment sizing.",
   equipment: "Inspect persisted equipment tags, duties, dimensions, and sizing status.",
   pilot: "Scale the selected industrial scenario to a preliminary pilot basis.",
   foundation: "Versioned engineering basis, provenance, assumptions, and data gaps.",
@@ -135,8 +135,8 @@ const descriptions: Record<PageId, string> = {
   impact: "Assess environmental boundaries and impact assumptions.",
   investment: "Structure economic inputs and investment scenarios.",
   scenarios: "Compare reviewed scenarios side by side.",
-  reports: "Find and export project reports when reporting is connected.",
-  visualization: "Explore the project-specific industrial plant and equipment in 3D.",
+  reports: "Review persisted calculation runs, preview executive summaries, and export engineering deliverables.",
+  visualization: "Explore the interactive 3D industrial carbon capture plant and dynamic dual-column digital twin.",
 };
 
 const placeholderDetails: Record<PageId, { title: string; detail: string }> = {
@@ -145,7 +145,7 @@ const placeholderDetails: Record<PageId, { title: string; detail: string }> = {
   dataset: {
     title: "Dataset Explorer",
     detail:
-      "Upload and inspect project-owned CSV and Excel files. No scientific verification or calculations are performed.",
+      "Upload CSV, Excel, or JSON datasets, inspect column structure, and import recognized engineering fields.",
   },
   technology: {
     title: "Technology Discovery",
@@ -163,7 +163,7 @@ const placeholderDetails: Record<PageId, { title: string; detail: string }> = {
   process: {
     title: "Process Designer",
     detail:
-      "Manage project-owned process inputs and compare scenario snapshots. Process calculations are not enabled.",
+      "Inspect persisted PFD topology, unit operations, stream connections, and scenario configurations.",
   },
   pilot: {
     title: "Pilot Plant",
@@ -193,12 +193,12 @@ const placeholderDetails: Record<PageId, { title: string; detail: string }> = {
   scenarios: {
     title: "Scenario Comparison",
     detail:
-      "Compare traceable scenario calculations; no model prediction or validated optimization is fabricated.",
+      "Compare traceable scenario calculations side by side.",
   },
   reports: {
-    title: "Reports Center is a placeholder",
+    title: "Reports Center",
     detail:
-      "Report indexing and export are not connected to this interface.",
+      "Export traceable PDF, Excel, and CSV deliverables or present persisted scenario calculations.",
   },
   visualization: {
     title: "",

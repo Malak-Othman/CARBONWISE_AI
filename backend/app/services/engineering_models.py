@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import re
 from datetime import datetime, timezone
 from typing import Any
 
@@ -224,20 +225,20 @@ def model_registry() -> list[dict[str, Any]]:
 
 def model_status_family(technology: str) -> tuple[str, str, str | None]:
     technology = technology.casefold()
-    if "chemical absorption" in technology or "amine" in technology or "mea" in technology:
-        return "preliminary", "Source-regression balance available; project-domain and equipment inputs required.", "MEA-IECM-2019-1"
-    if "psa" in technology or "vpsa" in technology:
-        return "preliminary", "Source-backed PSA/VSA regressions require a named adsorbent and all pressure/temperature inputs.", "PSA-IECM-2017-1"
-    if "vacuum swing" in technology or "vsa" in technology:
-        return "preliminary", "Vacuum swing requires a distinct VSA coefficient set and operating evidence.", "VSA-IECM-2017-1"
-    if "temperature swing" in technology or "tsa" in technology:
-        return "preliminary", "A preliminary TSA component balance is executable with explicitly classified assumptions.", "TSA-CONFIG-1"
+    if "calcium" in technology or "looping" in technology:
+        return "preliminary", "Major-integration calcium-looping model; not included in ordinary retrofit ranking.", "CAL-LOOP-IECM-2017-1"
     if "membrane" in technology:
         return "preliminary", "Component transport is executable only with material permeance, pressures and configuration.", "MEM-COMPONENT-1"
     if "physical absorption" in technology:
         return "unsupported", "No validated equilibrium/mass-transfer model is available for low-pressure flue gas.", "PHYS-ABSORPTION-1"
-    if "calcium" in technology or "looping" in technology:
-        return "preliminary", "Major-integration calcium-looping model; not included in ordinary retrofit ranking.", "CAL-LOOP-IECM-2017-1"
+    if "temperature swing" in technology or "tvsa" in technology or re.search(r"\btsa\b", technology):
+        return "preliminary", "A preliminary TSA component balance is executable with explicitly classified assumptions.", "TSA-CONFIG-1"
+    if "vacuum swing" in technology or re.search(r"\bvsa\b", technology):
+        return "preliminary", "Vacuum swing requires a distinct VSA coefficient set and operating evidence.", "VSA-IECM-2017-1"
+    if "psa" in technology or "vpsa" in technology or "adsorbent" in technology or "sorbent" in technology or "adsorption" in technology:
+        return "preliminary", "Source-backed PSA/VSA regressions require a named adsorbent and all pressure/temperature inputs.", "PSA-IECM-2017-1"
+    if "chemical absorption" in technology or "amine" in technology or "mea" in technology:
+        return "preliminary", "Source-regression balance available; project-domain and equipment inputs required.", "MEA-IECM-2019-1"
     if "oxy" in technology or "pre-combustion" in technology or "pre combustion" in technology:
         return "unsupported", "Major plant-modification routes are outside this post-combustion model scope.", None
     return "unsupported", "No executable technology-specific model is registered.", None

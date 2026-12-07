@@ -859,19 +859,65 @@ def _reference_material_name(record: EngineeringReferenceRecord) -> str:
     return ""
 
 
-def _family_from_name(name: str) -> str:
-    text = _norm(name)
-    if "selexol" in text:
-        return "physical_absorption"
-    if any(token in text for token in ("mea", "dea", "mdea", "amine", "selexol")):
-        return "chemical_absorption"
-    if any(token in text for token in ("membrane", "polymer", "facilitated transport")):
-        return "membrane"
-    if any(token in text for token in ("limestone", "cao", "calcium")):
-        return "calcium_looping"
-    if any(token in text for token in ("zeolite", "zif", "sorbent", "adsorbent", "mof")):
+def classify_material_family(
+    name: str,
+    *,
+    description: str | None = None,
+    properties: list[dict[str, Any]] | None = None,
+    source_reference: str | None = None,
+) -> str:
+    explicit_tokens: list[str] = []
+    if isinstance(properties, list):
+        for prop in properties:
+            if not isinstance(prop, dict):
+                continue
+            label = _norm(str(prop.get("label") or prop.get("property_name") or ""))
+            value = str(prop.get("value") or prop.get("raw_value") or "").strip()
+            if not value:
+                continue
+            if label in {"material family", "family", "material type", "category", "type", "technology"}:
+                explicit_tokens.append(value)
+    text = _norm(" ".join(filter(None, [*explicit_tokens, name, description or "", source_reference or ""])))
+    if not text:
+        return "unclassified"
+    if any(
+        token in text
+        for token in (
+            "zeolite",
+            "zif",
+            "mof",
+            "calf 20",
+            "calf20",
+            "hkust",
+            "uio",
+            "mil ",
+            "pei",
+            "bpei",
+            "sba 15",
+            "sba15",
+            "silica",
+            "activated carbon",
+            "solid amine",
+            "solid sorbent",
+            "impregnated",
+            "adsorbent",
+            "sorbent",
+        )
+    ):
         return "adsorbent"
+    if "selexol" in text or "rectisol" in text or "physical absorption" in text:
+        return "physical_absorption"
+    if any(token in text for token in ("mea", "dea", "mdea", "pz", "piperazine", "cesar", "chemical absorption", "aqueous solvent", "aqueous amine", "amine")):
+        return "chemical_absorption"
+    if any(token in text for token in ("membrane", "polymer", "facilitated transport", "hollow fiber")):
+        return "membrane"
+    if any(token in text for token in ("limestone", "cao", "calcium", "dolomite")):
+        return "calcium_looping"
     return "unclassified"
+
+
+def _family_from_name(name: str) -> str:
+    return classify_material_family(name)
 
 
 def _model_mode_support(candidate_name: str, mode: str) -> bool:
@@ -1828,13 +1874,18 @@ def mode_from_scenario(session: Session, scenario: ProcessScenario, technology: 
     if scenario.configuration_id:
         configuration = session.get(ProcessConfiguration, scenario.configuration_id)
         if configuration:
-            mode = _norm(configuration.adsorber_type or configuration.name)
-            if "temperature" in mode or "tsa" in mode:
+            mode = _norm(f"{configuration.adsorber_type or ''} {configuration.name or ''}")
+            if "temperature" in mode or "tsa" in mode or "tvsa" in mode:
                 return "Temperature Swing Adsorption"
             if "vacuum" in mode or "vsa" in mode:
                 return "Vacuum Swing Adsorption"
             if "pressure" in mode or "psa" in mode:
                 return "Pressure Swing Adsorption"
+            if (
+                any(token in mode for token in ("chemical absorption", "absorber", "desorber", "amine", "mea"))
+                and not any(token in mode for token in ("solid", "adsorbent", "fixed bed"))
+            ):
+                return "Chemical absorption (MEA)"
     return technology.name
 
 

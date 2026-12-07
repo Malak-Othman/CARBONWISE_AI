@@ -186,7 +186,7 @@ function KatexFormula({ latex }: { latex: string }) {
 
 export default function MofPlant3DWorkspace() {
   const [theme, setTheme] = useState<"dark" | "light">(() => {
-    return localStorage.getItem(THEME_STORAGE_KEY) === "light" ? "light" : "dark";
+    return localStorage.getItem(THEME_STORAGE_KEY) === "dark" ? "dark" : "light";
   });
   const [activeView, setActiveView] = useState<SimulatorTab>("factory");
   const [telemetryCollapsed, setTelemetryCollapsed] = useState<boolean>(() =>
@@ -867,20 +867,24 @@ export default function MofPlant3DWorkspace() {
         <section className={`view-pane view-pane--3d${activeView === "factory" ? " active" : ""}`}>
           <div ref={factoryCanvasRef} className="canvas-wrap" />
           <div className="overlay-box legend-box">
-            <strong>Process Stream Legend</strong>
-            <div className="legend-item"><span className="dot" style={{ background: "#f59e0b" }} /> Flue Gas (Inlet / Pretreatment)</div>
-            <div className="legend-item"><span className="dot" style={{ background: "#3b82f6" }} /> Treated Gas (CO₂-Depleted)</div>
-            <div className="legend-item"><span className="dot" style={{ background: "#ef4444" }} /> CO₂-Rich Recovery Stream</div>
-            <div className="legend-item"><span className="dot" style={{ background: "#f97316" }} /> TSA Purge Loss Vent (8%)</div>
-            <div className="legend-item"><span className="dot" style={{ background: "#22c55e" }} /> Column Mode: Adsorption</div>
-            <div className="legend-item"><span className="dot" style={{ background: "#06b6d4" }} /> Column Mode: Cooling</div>
-            <button
-              type="button"
-              style={{ marginTop: "6px", width: "100%" }}
-              onClick={() => factorySceneRef.current?.resetCamera()}
-            >
-              Reset Camera
-            </button>
+            <div className="legend-box__header">
+              <strong>Process Stream Legend</strong>
+              <button
+                type="button"
+                className="legend-reset-btn"
+                onClick={() => factorySceneRef.current?.resetCamera()}
+              >
+                Reset Camera
+              </button>
+            </div>
+            <div className="legend-items-grid">
+              <div className="legend-item"><span className="dot" style={{ background: "#477faf" }} /> Flue Gas Inlet</div>
+              <div className="legend-item"><span className="dot" style={{ background: "#315ee8" }} /> Clean Gas Stack</div>
+              <div className="legend-item"><span className="dot" style={{ background: "#16856e" }} /> CO₂ Recovery</div>
+              <div className="legend-item"><span className="dot" style={{ background: "#f97316" }} /> TSA Regen Heat</div>
+              <div className="legend-item"><span className="dot" style={{ background: "#22c55e" }} /> Adsorption</div>
+              <div className="legend-item"><span className="dot" style={{ background: "#06b6d4" }} /> Cooling</div>
+            </div>
           </div>
           <div className="overlay-box inspector-box">
             <strong>{selectedEquipment?.name ?? "Click any 3D unit to inspect"}</strong>

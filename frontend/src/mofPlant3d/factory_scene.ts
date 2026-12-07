@@ -79,8 +79,8 @@ export class FactoryScene {
     const h = this.container.clientHeight || 520;
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x0b1120);
-    this.scene.fog = new THREE.FogExp2(0x0b1120, 0.011);
+    this.scene.background = new THREE.Color(0xdce5eb);
+    this.scene.fog = new THREE.FogExp2(0xdce5eb, 0.0085);
 
     this.camera = new THREE.PerspectiveCamera(44, w / h, 0.1, 200);
     this.camera.position.set(22, 16, 24);
@@ -88,6 +88,9 @@ export class FactoryScene {
     this.renderer = new THREE.WebGLRenderer({ antialias: true });
     this.renderer.setSize(w, h);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.05;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.container.appendChild(this.renderer.domElement);
@@ -97,11 +100,11 @@ export class FactoryScene {
     this.controls.dampingFactor = 0.06;
     this.controls.target.set(0, 3.0, 0);
 
-    // Lighting
-    const hemi = new THREE.HemisphereLight(0xdbeafe, 0x1e293b, 0.85);
+    // Lighting — balanced architectural engineering studio illumination
+    const hemi = new THREE.HemisphereLight(0xf4f8fc, 0x64748b, 1.15);
     this.scene.add(hemi);
 
-    const sun = new THREE.DirectionalLight(0xffffff, 1.45);
+    const sun = new THREE.DirectionalLight(0xfffcf5, 1.55);
     sun.position.set(18, 28, 16);
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
@@ -114,18 +117,18 @@ export class FactoryScene {
     sun.shadow.camera.bottom = -d;
     this.scene.add(sun);
 
-    const rim = new THREE.DirectionalLight(0x38bdf8, 0.45);
+    const rim = new THREE.DirectionalLight(0x93c5fd, 0.55);
     rim.position.set(-16, 10, -14);
     this.scene.add(rim);
 
     // Ground pad & subtle engineering grid
-    this.pad = new THREE.Mesh(new THREE.BoxGeometry(34, 0.4, 22), this.mats.concrete);
-    this.pad.position.set(0, -0.2, 0);
+    this.pad = new THREE.Mesh(new THREE.BoxGeometry(34, 0.36, 22), this.mats.concrete);
+    this.pad.position.set(0, -0.18, 0);
     this.pad.receiveShadow = true;
     this.scene.add(this.pad);
 
-    this.grid = new THREE.GridHelper(34, 34, 0x334155, 0x1e293b);
-    this.grid.position.y = 0.01;
+    this.grid = new THREE.GridHelper(34, 34, 0x94a3b8, 0xcbd5e1);
+    this.grid.position.y = 0.015;
     this.scene.add(this.grid);
 
     this.raycaster = new THREE.Raycaster();
@@ -180,28 +183,113 @@ export class FactoryScene {
     if (valveKey) this.valveIndicators[valveKey] = wheelMat;
   }
 
-  private _buildColumnUnit(id: string, name: string, x: number, z: number): ColumnVisual {
+  private _createTagSprite(text: string) {
+    const canvas = document.createElement("canvas");
+    canvas.width = 512;
+    canvas.height = 128;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return null;
+    ctx.fillStyle = "rgba(255, 255, 255, 0.96)";
+    ctx.strokeStyle = "#315ee8";
+    ctx.lineWidth = 8;
+    ctx.beginPath();
+    ctx.roundRect(18, 20, 476, 88, 20);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = "#172b4d";
+    ctx.font = "700 58px Arial, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(text, 256, 65, 444);
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    const sprite = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: texture,
+        transparent: true,
+        depthTest: false,
+        depthWrite: false,
+      }),
+    );
+    sprite.scale.set(2.35, 0.72, 1);
+    return sprite;
+  }
+
+  private _addFoundation(group: THREE.Group, width: number, depth: number) {
+    const foundation = new THREE.Mesh(new THREE.BoxGeometry(width, 0.22, depth), this.mats.plinth);
+    foundation.position.y = 0.11;
+    foundation.receiveShadow = true;
+    group.add(foundation);
+  }
+
+  private _addColumnPlatformAndLadder(group: THREE.Group, radius: number, height: number) {
+    for (const deckY of [3.3, 6.2]) {
+      const deck = new THREE.Mesh(new THREE.TorusGeometry(radius * 1.24, 0.055, 8, 36), this.mats.safetyYellow);
+      deck.rotation.x = Math.PI / 2;
+      deck.position.y = deckY;
+      group.add(deck);
+      for (const railY of [deckY + 0.18, deckY + 0.42]) {
+        const rail = new THREE.Mesh(new THREE.TorusGeometry(radius * 1.22, 0.022, 6, 36), this.mats.safetyYellow);
+        rail.rotation.x = Math.PI / 2;
+        rail.position.y = railY;
+        group.add(rail);
+      }
+      for (let i = 0; i < 8; i += 1) {
+        const angle = (i / 8) * Math.PI * 2;
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.44, 8), this.mats.safetyYellow);
+        post.position.set(Math.cos(angle) * radius * 1.22, deckY + 0.22, Math.sin(angle) * radius * 1.22);
+        group.add(post);
+      }
+    }
+    const lx = radius * 1.32;
+    const lz = 0.22;
+    for (const zOff of [-lz, lz]) {
+      const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, height - 0.8, 8), this.mats.steelDark);
+      rail.position.set(lx, height / 2 + 0.4, zOff);
+      group.add(rail);
+    }
+    const rungs = Math.floor((height - 1.0) / 0.45);
+    for (let r = 0; r <= rungs; r += 1) {
+      const rung = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, lz * 2, 8), this.mats.steelDark);
+      rung.rotation.x = Math.PI / 2;
+      rung.position.set(lx, 0.9 + r * 0.45, 0);
+      group.add(rung);
+    }
+  }
+
+  private _buildColumnUnit(id: string, name: string, tagText: string, x: number, z: number): ColumnVisual {
     const g = new THREE.Group();
-    const skirt = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.25, 1.0, 24), this.mats.steelDark);
-    skirt.position.y = 0.5;
+    this._addFoundation(g, 2.8, 2.8);
+
+    const skirt = new THREE.Mesh(new THREE.CylinderGeometry(1.16, 1.28, 1.0, 28), this.mats.steelDark);
+    skirt.position.y = 0.7;
     g.add(skirt);
 
-    const shell = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.15, 6.2, 28), this.mats.vesselBody);
-    shell.position.y = 4.1;
+    const shell = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.15, 6.2, 32), this.mats.insulation);
+    shell.position.y = 4.25;
     g.add(shell);
 
     const topCap = new THREE.Mesh(
-      new THREE.SphereGeometry(1.15, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2),
+      new THREE.SphereGeometry(1.15, 28, 14, 0, Math.PI * 2, 0, Math.PI / 2),
       this.mats.vesselBody,
     );
-    topCap.position.y = 7.2;
+    topCap.position.y = 7.35;
     g.add(topCap);
 
-    for (const fy of [1.1, 7.1]) {
-      const flange = new THREE.Mesh(new THREE.CylinderGeometry(1.28, 1.28, 0.16, 28), this.mats.steelDark);
+    for (const fy of [1.25, 3.2, 5.2, 7.25]) {
+      const flange = new THREE.Mesh(new THREE.CylinderGeometry(1.25, 1.25, 0.14, 32), this.mats.steelDark);
       flange.position.y = fy;
       g.add(flange);
     }
+
+    for (const [nx, ny, rot] of [[-1.24, 1.9, Math.PI / 2], [1.24, 2.2, Math.PI / 2]]) {
+      const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.36, 16), this.mats.steelLight);
+      nozzle.rotation.z = rot;
+      nozzle.position.set(nx, ny, 0);
+      g.add(nozzle);
+    }
+
+    this._addColumnPlatformAndLadder(g, 1.15, 6.6);
 
     const satMat = new THREE.MeshStandardMaterial({
       color: 0x22c55e,
@@ -209,14 +297,20 @@ export class FactoryScene {
       emissiveIntensity: 0.45,
       roughness: 0.3,
     });
-    const satBand = new THREE.Mesh(new THREE.CylinderGeometry(1.22, 1.22, 0.2, 28), satMat);
-    satBand.position.y = 1.3;
+    const satBand = new THREE.Mesh(new THREE.CylinderGeometry(1.22, 1.22, 0.22, 32), satMat);
+    satBand.position.y = 1.45;
     g.add(satBand);
 
     const beaconMat = new THREE.MeshBasicMaterial({ color: 0x22c55e });
     const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.24, 16, 16), beaconMat);
-    beacon.position.y = 8.55;
+    beacon.position.y = 8.65;
     g.add(beacon);
+
+    const tag = this._createTagSprite(tagText);
+    if (tag) {
+      tag.position.set(0, 9.55, 0);
+      g.add(tag);
+    }
 
     g.position.set(x, 0, z);
     this._registerEquipment(g, id, name, "Fixed-Bed MOF Adsorption / TSA Vessel");
@@ -224,105 +318,216 @@ export class FactoryScene {
   }
 
   private _buildFacility() {
-    // 1. Stage 1: Industrial Furnace & Exhaust Stack (x = -12)
+    // 1. Stage 1: Rotary Kiln & Exhaust Stack (x = -12.5)
     const furnace = new THREE.Group();
-    const body = new THREE.Mesh(new THREE.BoxGeometry(4.2, 3.6, 4.4), this.mats.furnaceBrick);
-    body.position.y = 1.8;
-    const roof = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.4, 4.6), this.mats.steelDark);
-    roof.position.y = 3.8;
-    const stack = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.72, 6.2, 20), this.mats.steelDark);
-    stack.position.set(-0.8, 6.8, -0.8);
-    furnace.add(body, roof, stack);
+    this._addFoundation(furnace, 5.2, 4.4);
+    const kilnDrum = new THREE.Mesh(new THREE.CylinderGeometry(1.35, 1.35, 4.4, 28), this.mats.furnaceBrick);
+    kilnDrum.rotation.z = Math.PI / 2;
+    kilnDrum.position.set(0, 2.0, 0.4);
+    furnace.add(kilnDrum);
+    for (const rx of [-1.4, 0, 1.4]) {
+      const tire = new THREE.Mesh(new THREE.TorusGeometry(1.42, 0.08, 10, 32), this.mats.steelDark);
+      tire.rotation.y = Math.PI / 2;
+      tire.position.set(rx, 2.0, 0.4);
+      furnace.add(tire);
+      const pier = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.9, 2.2), this.mats.plinth);
+      pier.position.set(rx, 0.55, 0.4);
+      furnace.add(pier);
+    }
+    const hood = new THREE.Mesh(new THREE.CylinderGeometry(1.05, 1.35, 2.6, 20), this.mats.steelDark);
+    hood.position.set(1.75, 1.5, -1.1);
+    const burnerMotor = new THREE.Mesh(new THREE.CylinderGeometry(0.48, 0.48, 1.1, 18), this.mats.motorBlue);
+    burnerMotor.rotation.z = Math.PI / 2;
+    burnerMotor.position.set(-2.55, 2.0, 0.4);
+    const stack = new THREE.Mesh(new THREE.CylinderGeometry(0.48, 0.68, 6.2, 24), this.mats.steelLight);
+    stack.position.set(-1.35, 5.1, -1.2);
+    const stackBand = new THREE.Mesh(new THREE.CylinderGeometry(0.52, 0.54, 0.45, 24), this.mats.safetyYellow);
+    stackBand.position.set(-1.35, 7.2, -1.2);
+    const kilnTag = this._createTagSprite("KILN-101");
+    if (kilnTag) {
+      kilnTag.position.set(0, 4.6, 0.4);
+      furnace.add(kilnTag);
+    }
+    furnace.add(hood, burnerMotor, stack, stackBand);
     furnace.position.set(-12.5, 0, 0);
-    this._registerEquipment(furnace, "furnace", "Industrial Flue Gas Furnace", "Stage 1: Raw Flue Gas Source");
+    this._registerEquipment(furnace, "furnace", "Industrial Flue Gas Kiln", "Stage 1: Raw Flue Gas Source");
 
-    // 2. Stage 2: Gas Pretreatment (Cooler + Particulate Filter, x = -6.5)
+    // 2. Stage 2: Gas Pretreatment (Cooler HX-101 + Cyclone/Knockout SEP-101)
     const cooler = new THREE.Group();
-    const hxBody = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.75, 3.2, 20), this.mats.copperHeat);
+    this._addFoundation(cooler, 3.6, 1.8);
+    const hxBody = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.75, 3.1, 24), this.mats.insulation);
     hxBody.rotation.z = Math.PI / 2;
-    hxBody.position.y = 2.0;
-    const leg1 = new THREE.Mesh(new THREE.BoxGeometry(0.25, 1.8, 1.1), this.mats.steelDark);
-    leg1.position.set(-0.9, 0.9, 0);
+    hxBody.position.y = 1.95;
+    const hxHeadLeft = new THREE.Mesh(new THREE.CylinderGeometry(0.82, 0.82, 0.45, 24), this.mats.copperHeat);
+    hxHeadLeft.rotation.z = Math.PI / 2;
+    hxHeadLeft.position.set(-1.65, 1.95, 0);
+    const hxHeadRight = hxHeadLeft.clone();
+    hxHeadRight.position.set(1.65, 1.95, 0);
+    const leg1 = new THREE.Mesh(new THREE.BoxGeometry(0.28, 1.35, 1.15), this.mats.steelDark);
+    leg1.position.set(-0.95, 0.85, 0);
     const leg2 = leg1.clone();
-    leg2.position.set(0.9, 0.9, 0);
-    cooler.add(hxBody, leg1, leg2);
+    leg2.position.set(0.95, 0.85, 0);
+    const hxTag = this._createTagSprite("HX-101");
+    if (hxTag) {
+      hxTag.position.set(0, 3.35, 0);
+      cooler.add(hxTag);
+    }
+    cooler.add(hxBody, hxHeadLeft, hxHeadRight, leg1, leg2);
     cooler.position.set(-6.8, 0, 1.8);
     this._registerEquipment(cooler, "cooler", "Flue Gas Heat Exchanger", "Stage 2: Gas Cooling & Conditioning");
 
     const filter = new THREE.Group();
-    const fVessel = new THREE.Mesh(new THREE.CylinderGeometry(0.85, 0.85, 3.2, 20), this.mats.steelLight);
-    fVessel.position.y = 2.0;
-    const fCone = new THREE.Mesh(new THREE.ConeGeometry(0.85, 0.9, 20), this.mats.steelDark);
+    this._addFoundation(filter, 2.3, 2.3);
+    const fVessel = new THREE.Mesh(new THREE.CylinderGeometry(0.88, 0.88, 2.9, 24), this.mats.vesselBody);
+    fVessel.position.y = 2.45;
+    const fTop = new THREE.Mesh(new THREE.SphereGeometry(0.88, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2), this.mats.steelLight);
+    fTop.position.y = 3.9;
+    const fCone = new THREE.Mesh(new THREE.ConeGeometry(0.88, 1.0, 24), this.mats.steelDark);
     fCone.rotation.x = Math.PI;
-    fCone.position.y = 0.45;
-    filter.add(fVessel, fCone);
+    fCone.position.y = 0.55;
+    const fRing = new THREE.Mesh(new THREE.TorusGeometry(0.98, 0.04, 8, 28), this.mats.safetyYellow);
+    fRing.rotation.x = Math.PI / 2;
+    fRing.position.y = 3.75;
+    for (const [lx, lz] of [[-0.65, -0.65], [0.65, -0.65], [-0.65, 0.65], [0.65, 0.65]]) {
+      const fLeg = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 1.4, 10), this.mats.steelDark);
+      fLeg.position.set(lx, 0.85, lz);
+      filter.add(fLeg);
+    }
+    const sepTag = this._createTagSprite("SEP-101");
+    if (sepTag) {
+      sepTag.position.set(0, 4.95, 0);
+      filter.add(sepTag);
+    }
+    filter.add(fVessel, fTop, fCone, fRing);
     filter.position.set(-6.5, 0, -2.0);
     this._registerEquipment(filter, "filter", "Particulate & Moisture Separator", "Stage 2: Particulate Filtration & Knockout");
 
     // 3. Stage 3: Dual Fixed-Bed Columns (x = 0, z = -3.2 and +3.2)
-    this.colAVisual = this._buildColumnUnit("column_a", "Adsorption Column A", 0, -3.2);
-    this.colBVisual = this._buildColumnUnit("column_b", "Adsorption Column B", 0, 3.2);
+    this.colAVisual = this._buildColumnUnit("column_a", "Adsorption Column A", "COL-A", 0, -3.2);
+    this.colBVisual = this._buildColumnUnit("column_b", "Adsorption Column B", "COL-B", 0, 3.2);
 
-    // 4. Stage 4: TSA Regeneration Heater & Cooling Skid (x = -0.5, z = 0)
+    // 4. Stage 4: TSA Regeneration Heater Skid (HTR-201) — Horizontal Shell-and-Tube Heater Skid
     const regenHeater = new THREE.Group();
+    this._addFoundation(regenHeater, 2.7, 2.1);
+    const hSkid = new THREE.Mesh(new THREE.BoxGeometry(2.35, 0.24, 1.65), this.mats.steelDark);
+    hSkid.position.y = 0.32;
     this.heaterMat = new THREE.MeshStandardMaterial({
       color: 0xd97706,
-      metalness: 0.85,
+      metalness: 0.72,
       roughness: 0.28,
       emissive: 0x000000,
     });
-    const hBox = new THREE.Mesh(new THREE.BoxGeometry(1.8, 2.0, 1.8), this.heaterMat);
-    hBox.position.y = 1.0;
-    regenHeater.add(hBox);
+    const hDrum = new THREE.Mesh(new THREE.CylinderGeometry(0.58, 0.58, 1.95, 24), this.heaterMat);
+    hDrum.rotation.z = Math.PI / 2;
+    hDrum.position.set(-0.1, 1.25, 0);
+    const hFlangeL = new THREE.Mesh(new THREE.CylinderGeometry(0.66, 0.66, 0.14, 24), this.mats.steelLight);
+    hFlangeL.rotation.z = Math.PI / 2;
+    hFlangeL.position.set(-1.05, 1.25, 0);
+    const hFlangeR = hFlangeL.clone();
+    hFlangeR.position.set(0.85, 1.25, 0);
+    const hCabinet = new THREE.Mesh(new THREE.BoxGeometry(0.55, 1.15, 0.65), this.mats.motorBlue);
+    hCabinet.position.set(0.85, 1.0, 0.45);
+    const htrTag = this._createTagSprite("HTR-201");
+    if (htrTag) {
+      htrTag.position.set(0, 2.45, 0);
+      regenHeater.add(htrTag);
+    }
+    regenHeater.add(hSkid, hDrum, hFlangeL, hFlangeR, hCabinet);
     regenHeater.position.set(-0.2, 0, 0);
     this._registerEquipment(regenHeater, "regen_heater", "TSA Regeneration Heater Skid", "Stage 4: Thermal Desorption Heating");
 
-    // 5. Stage 5: CO2 Conditioning, Compressor & Storage Tank (x = 6.5 -> 12)
+    // 5. Stage 5: CO2 Conditioning, Multi-Stage Compressor & Storage Tank
     const compressor = new THREE.Group();
-    const cBase = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.6, 1.8), this.mats.steelDark);
-    cBase.position.y = 0.3;
-    this.compDrum = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.55, 1.8, 18), this.mats.steelLight);
+    this._addFoundation(compressor, 3.0, 2.2);
+    const cBase = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.45, 1.75), this.mats.steelDark);
+    cBase.position.y = 0.42;
+    this.compDrum = new THREE.Mesh(new THREE.CylinderGeometry(0.56, 0.56, 1.55, 22), this.mats.steelLight);
     this.compDrum.rotation.z = Math.PI / 2;
-    this.compDrum.position.y = 1.2;
-    compressor.add(cBase, this.compDrum);
+    this.compDrum.position.set(-0.25, 1.25, 0);
+    const cMotor = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.85, 18), this.mats.motorBlue);
+    cMotor.rotation.z = Math.PI / 2;
+    cMotor.position.set(0.85, 1.15, 0);
+    const intercooler = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 1.35, 18), this.mats.vesselBody);
+    intercooler.position.set(-0.25, 1.35, -0.58);
+    const cmpTag = this._createTagSprite("CMP-301");
+    if (cmpTag) {
+      cmpTag.position.set(0, 2.45, 0);
+      compressor.add(cmpTag);
+    }
+    compressor.add(cBase, this.compDrum, cMotor, intercooler);
     compressor.position.set(6.5, 0, 2.6);
     this._registerEquipment(compressor, "compressor", "CO2 Conditioning & Compressor", "Stage 5: Drying & Multi-Stage Compression");
 
-    // CO2 Storage Tank with visible fill level
+    // CO2 Storage Tank with visible fill level & top railing
     const tankGroup = new THREE.Group();
-    const tankShell = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 1.5, 5.4, 28), this.mats.glassShell);
-    tankShell.position.y = 3.0;
+    this._addFoundation(tankGroup, 3.6, 3.6);
+    const tankShell = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 1.5, 5.4, 32), this.mats.glassShell);
+    tankShell.position.y = 3.1;
     const tankCap = new THREE.Mesh(
-      new THREE.SphereGeometry(1.5, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2),
+      new THREE.SphereGeometry(1.5, 28, 14, 0, Math.PI * 2, 0, Math.PI / 2),
       this.mats.vesselBody,
     );
-    tankCap.position.y = 5.7;
-    const tankBase = new THREE.Mesh(new THREE.CylinderGeometry(1.55, 1.65, 0.5, 28), this.mats.steelDark);
-    tankBase.position.y = 0.25;
+    tankCap.position.y = 5.8;
+    const tankBase = new THREE.Mesh(new THREE.CylinderGeometry(1.55, 1.65, 0.5, 32), this.mats.steelDark);
+    tankBase.position.y = 0.42;
+    const tankRail = new THREE.Mesh(new THREE.TorusGeometry(1.42, 0.04, 8, 32), this.mats.safetyYellow);
+    tankRail.rotation.x = Math.PI / 2;
+    tankRail.position.y = 6.05;
 
     this.tankFillMat = new THREE.MeshStandardMaterial({
-      color: 0xef4444,
-      emissive: 0x991b1b,
-      emissiveIntensity: 0.35,
+      color: 0x16856e,
+      emissive: 0x0f766e,
+      emissiveIntensity: 0.28,
       roughness: 0.25,
     });
-    this.tankFillMesh = new THREE.Mesh(new THREE.CylinderGeometry(1.38, 1.38, 1.0, 24), this.tankFillMat);
-    this.tankFillMesh.position.y = 0.55;
+    this.tankFillMesh = new THREE.Mesh(new THREE.CylinderGeometry(1.38, 1.38, 1.0, 28), this.tankFillMat);
+    this.tankFillMesh.position.y = 0.68;
     this.tankFillMesh.scale.y = 0.05;
 
-    tankGroup.add(tankBase, tankShell, tankCap, this.tankFillMesh);
+    const tankTag = this._createTagSprite("TK-301");
+    if (tankTag) {
+      tankTag.position.set(0, 7.6, 0);
+      tankGroup.add(tankTag);
+    }
+    tankGroup.add(tankBase, tankShell, tankCap, tankRail, this.tankFillMesh);
     tankGroup.position.set(11.8, 0, 2.6);
     this._registerEquipment(tankGroup, "storage_tank", "Liquid/Compressed CO2 Storage Tank", "Stage 5: Final CO2 Product Storage");
 
     // Treated Gas Exhaust Stack (x = 7.5, z = -3.2)
     const treatedStack = new THREE.Group();
-    const tsBase = new THREE.Mesh(new THREE.CylinderGeometry(0.8, 0.9, 1.0, 18), this.mats.steelDark);
-    tsBase.position.y = 0.5;
-    const tsPipe = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.55, 6.5, 18), this.mats.pipeTreated);
-    tsPipe.position.y = 4.2;
-    treatedStack.add(tsBase, tsPipe);
+    this._addFoundation(treatedStack, 2.2, 2.2);
+    const tsBase = new THREE.Mesh(new THREE.CylinderGeometry(0.8, 0.9, 1.0, 20), this.mats.steelDark);
+    tsBase.position.y = 0.65;
+    const tsPipe = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.55, 6.5, 22), this.mats.pipeTreated);
+    tsPipe.position.y = 4.35;
+    const tsBand = new THREE.Mesh(new THREE.CylinderGeometry(0.48, 0.49, 0.35, 22), this.mats.safetyYellow);
+    tsBand.position.y = 6.9;
+    const stkTag = this._createTagSprite("STK-101");
+    if (stkTag) {
+      stkTag.position.set(0, 8.2, 0);
+      treatedStack.add(stkTag);
+    }
+    treatedStack.add(tsBase, tsPipe, tsBand);
     treatedStack.position.set(7.5, 0, -3.2);
     this._registerEquipment(treatedStack, "treated_stack", "Treated Flue Gas Stack", "Clean Gas Vent (CO2-Depleted)");
+
+    // Structural Overhead Pipe Rack spanning across plant rear bay (z = -5.8)
+    for (const bx of [-10, -5, 0, 5, 10]) {
+      const colL = new THREE.Mesh(new THREE.BoxGeometry(0.16, 4.4, 0.16), this.mats.steelDark);
+      colL.position.set(bx, 2.2, -5.5);
+      const colR = colL.clone();
+      colR.position.set(bx, 2.2, -6.4);
+      const beam = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.16, 1.15), this.mats.steelDark);
+      beam.position.set(bx, 4.35, -5.95);
+      this.scene.add(colL, colR, beam);
+    }
+    for (const rz of [-5.5, -6.4]) {
+      const stringer = new THREE.Mesh(new THREE.BoxGeometry(20.4, 0.16, 0.14), this.mats.steelDark);
+      stringer.position.set(0, 4.35, rz);
+      this.scene.add(stringer);
+    }
+    this._createPipe([[-10.2, 4.6, -5.75], [10.2, 4.6, -5.75]], 0.11, this.mats.pipeCooling);
+    this._createPipe([[-10.2, 4.6, -6.15], [10.2, 4.6, -6.15]], 0.09, this.mats.copperHeat);
 
     // --- Process Pipelines & Animated Streams ---
     const cFlueToCooler = this._createPipe([[-10.4, 2.0, 0], [-8.6, 2.0, 1.8], [-8.2, 2.0, 1.8]], 0.18, this.mats.pipeFlue);
@@ -509,12 +714,13 @@ export class FactoryScene {
 
   setTheme(theme: string) {
     const isLight = theme === "light";
-    const bgHex = isLight ? 0xf1f5f9 : 0x0b1120;
+    const bgHex = isLight ? 0xdce5eb : 0x0b1120;
     (this.scene.background as THREE.Color).setHex(bgHex);
     if (this.scene.fog instanceof THREE.FogExp2) {
       this.scene.fog.color.setHex(bgHex);
     }
-    this.mats.concrete.color.setHex(isLight ? 0xcbd5e1 : 0x1e293b);
+    this.mats.concrete.color.setHex(isLight ? 0xc2ccd6 : 0x1e293b);
+    this.mats.plinth.color.setHex(isLight ? 0x909aa2 : 0x334155);
   }
 
   resetCamera() {
@@ -613,15 +819,21 @@ export class FactoryScene {
 
     const geometries = new Set<THREE.BufferGeometry>();
     const materials = new Set<THREE.Material>();
+    const textures = new Set<THREE.Texture>();
     this.scene.traverse((obj) => {
       if ((obj as THREE.Mesh).isMesh) {
         const mesh = obj as THREE.Mesh;
         geometries.add(mesh.geometry);
         const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
         mats.forEach((m) => materials.add(m));
+      } else if ((obj as THREE.Sprite).isSprite) {
+        const sprite = obj as THREE.Sprite;
+        if (sprite.material.map) textures.add(sprite.material.map);
+        materials.add(sprite.material);
       }
     });
     geometries.forEach((g) => g.dispose());
+    textures.forEach((t) => t.dispose());
     materials.forEach((m) => m.dispose());
 
     this.renderer.dispose();

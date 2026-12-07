@@ -297,8 +297,12 @@ def assumptions_for(calculation_type: str) -> list[dict[str, str]]:
             "limitation": "No temperature-only duty or enthalpy estimate is fabricated.",
         }]
     if calculation_type == "phase1_integrity_chain":
-        response["calculation_version"] = "phase2-energy-annualization-1.0"
-    elif calculation_type in {"adsorbent_working_capacity", "adsorbent_inventory"}:
+        return [{
+            "classification": "engineering_assumption",
+            "statement": "Phase 1 integrity chain combines molar flow, component mass flow, and CO2 capture accounting using explicit reference states.",
+            "limitation": "Downstream energy and TEA calculations require complete utility and economic assumptions.",
+        }]
+    if calculation_type in {"adsorbent_working_capacity", "adsorbent_inventory"}:
         return [{
             "classification": "engineering_assumption",
             "statement": "The result is a preliminary material-accounting calculation using only explicitly supplied adsorbent basis values.",

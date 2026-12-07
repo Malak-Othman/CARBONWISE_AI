@@ -6,6 +6,7 @@ import {
   getApiErrorMessage,
   listEngineeringCalculations,
   listProcessScenarios,
+  runProjectWorkflow,
   type CalculationRun,
   type ProcessScenario,
   type Project,
@@ -36,6 +37,7 @@ export default function ReportsCenter({
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [presenting, setPresenting] = useState(false);
+  const [runningPipeline, setRunningPipeline] = useState(false);
 
   useEffect(() => {
     if (!selectedProjectId) {
@@ -133,6 +135,22 @@ export default function ReportsCenter({
     }
   }
 
+  async function runPipelineForReports() {
+    if (!selectedProjectId || !scenarioId) return;
+    setRunningPipeline(true);
+    setError(null);
+    setSuccess(null);
+    try {
+      await runProjectWorkflow(selectedProjectId, scenarioId);
+      setRuns(await listEngineeringCalculations(selectedProjectId, scenarioId));
+      setSuccess("Engineering calculation pipeline completed and persisted for this scenario.");
+    } catch (pipelineError) {
+      setError(getApiErrorMessage(pipelineError));
+    } finally {
+      setRunningPipeline(false);
+    }
+  }
+
   async function downloadPdfReport() {
     if (!selectedProjectId || !scenarioId) return;
     setDownloading(true);
@@ -162,9 +180,16 @@ export default function ReportsCenter({
     );
   }
 
+  const readyCount = runs.filter((run) => run.status === "ready" && run.missing_inputs.length === 0).length;
+  const warningCount = runs.filter((run) => {
+    const statusText = String(run.status);
+    return statusText === "preliminary" || statusText === "out_of_domain" || (run.status === "ready" && run.missing_inputs.length > 0);
+  }).length;
+  const blockedCount = runs.filter((run) => run.status === "blocked").length;
+
   return (
-    <section className="master3-page">
-      <div className="master3-toolbar">
+    <section className="master3-page cw-reports-page">
+      <div className="master3-toolbar cw-reports-toolbar">
         <label className="process-field">
           <span>Project</span>
           <select value={selectedProjectId ?? ""} onChange={(event) => onSelectProject(event.target.value || null)}>
@@ -194,6 +219,59 @@ export default function ReportsCenter({
         </label>
       </div>
 
+      {selectedProject && selectedScenario && (
+        <div className="demo-hero cw-reports-hero" aria-label="Final project deliverables">
+          <div>
+            <div className="demo-hero__kicker">
+              EXECUTIVE DELIVERABLES · {selectedProject.name.toUpperCase()}
+            </div>
+            <h2>{selectedScenario.name} — Engineering Report &amp; Presentation</h2>
+            <p>
+              Export verified calculation runs into traceable PDF, Excel, and CSV deliverables, or launch the interactive board-ready project presentation.
+            </p>
+            <div className="cw-hero-actions">
+              <button
+                className="demo-button"
+                type="button"
+                onClick={() => setPresenting(true)}
+              >
+                Present Project →
+              </button>
+              <button
+                className="demo-button demo-button--secondary"
+                type="button"
+                onClick={() => void downloadPdfReport()}
+                disabled={downloading}
+              >
+                {downloading ? "Generating PDF…" : "Download PDF Report"}
+              </button>
+            </div>
+          </div>
+          <div className="cw-reports-readiness">
+            <article className="cw-readiness-stat">
+              <span>INCLUDED RUNS</span>
+              <strong>{loading ? "…" : runs.length}</strong>
+              <small>Persisted modules</small>
+            </article>
+            <article className="cw-readiness-stat cw-readiness-stat--ok">
+              <span>READY</span>
+              <strong>{loading ? "…" : readyCount}</strong>
+              <small>Verified outputs</small>
+            </article>
+            <article className="cw-readiness-stat cw-readiness-stat--warn">
+              <span>SCREENING / DOMAIN</span>
+              <strong>{loading ? "…" : warningCount}</strong>
+              <small>Advisory flags</small>
+            </article>
+            <article className="cw-readiness-stat cw-readiness-stat--muted">
+              <span>MISSING INPUTS</span>
+              <strong>{loading ? "…" : blockedCount}</strong>
+              <small>Disclosed gaps</small>
+            </article>
+          </div>
+        </div>
+      )}
+
       {!selectedProjectId ? (
         <div className="process-empty-inline">Select a project to generate a report.</div>
       ) : loading ? (
@@ -201,12 +279,13 @@ export default function ReportsCenter({
       ) : scenarios.length === 0 ? (
         <div className="process-empty-inline">No scenarios are available. Reports remain incomplete until a scenario exists.</div>
       ) : (
-        <>
-          <form className="master3-form" onSubmit={download}>
+        <div className="demo-grid demo-grid--two cw-reports-actions-grid">
+          <form className="master3-form cw-report-card" onSubmit={download}>
             <div>
+              <div className="section-kicker">EXPORT PACKAGE</div>
               <h3>Traceable engineering report</h3>
               <p>
-                Export the selected scenario's persisted calculation runs. No report values are recalculated in the browser.
+                Export the selected scenario&apos;s persisted calculation runs. No report values are recalculated in the browser.
               </p>
               <label className="process-field">
                 <span>Export format</span>
@@ -221,10 +300,11 @@ export default function ReportsCenter({
               {downloading ? "Generating…" : `Export ${format.toUpperCase()}`}
             </button>
           </form>
-          <form className="master3-form" onSubmit={emailReport}>
+          <form className="master3-form cw-report-card" onSubmit={emailReport}>
             <div>
+              <div className="section-kicker">SHARE DELIVERABLE</div>
               <h3>Email report</h3>
-              <p>Send the selected scenario's PDF and Excel reports using Resend Test Mode. Use a documented test inbox, such as delivered@resend.dev.</p>
+              <p>Send the selected scenario&apos;s PDF and Excel reports using Resend Test Mode. Use a documented test inbox, such as delivered@resend.dev.</p>
               <label className="process-field">
                 <span>Recipient email</span>
                 <input
@@ -240,53 +320,63 @@ export default function ReportsCenter({
               {emailing ? "Sending…" : "Email Report"}
             </button>
           </form>
-        </>
+        </div>
       )}
 
       {error && <div className="process-error" role="alert">{error}</div>}
       {success && <div className="process-alert process-alert--notice" role="status">{success}</div>}
-      {selectedProject && selectedScenario && (
-        <div className="project-presentation-actions" aria-label="Final project deliverables">
-          <div>
-            <strong>Final project deliverables</strong>
-            <span>Selected scenario: {selectedScenario.name} · unavailable calculations are identified in the presentation.</span>
-          </div>
-          <button
-            className="button button--secondary"
-            type="button"
-            onClick={() => void downloadPdfReport()}
-            disabled={downloading}
-          >
-            {downloading ? "Generating PDF…" : "Download PDF Report"}
-          </button>
+      {runs.length === 0 && scenarioId && !loading && (
+        <div className="process-empty-inline">
+          <span>No calculation runs exist yet. Execute the pipeline so persisted runs populate the report.</span>
           <button
             className="button button--primary"
             type="button"
-            onClick={() => setPresenting(true)}
+            disabled={runningPipeline}
+            onClick={() => void runPipelineForReports()}
+            style={{ marginLeft: "0.75rem" }}
           >
-            Present Project
+            {runningPipeline ? "Calculating…" : "Run Engineering Pipeline"}
           </button>
         </div>
       )}
-      {runs.length === 0 && scenarioId && (
-        <div className="process-empty-inline">No calculation runs exist yet. A report will contain an explicit incomplete section.</div>
-      )}
       {runs.length > 0 && (
-        <div className="master3-results">
-          <h3>Included calculation history</h3>
-          {runs.map((run) => (
-            <article className="engineering-run" key={run.id}>
-              <div className="engineering-run__heading">
-                <strong>{run.calculation_type.replace(/_/g, " ")}</strong>
-                <span className={`process-status ${run.status === "ready" ? "process-status--ready" : "process-status--blocked"}`}>
-                  {run.status}
-                </span>
-              </div>
-              <p>Version {run.calculation_version} · Run {run.id}</p>
-              {run.missing_inputs.length > 0 && <p>Missing: {run.missing_inputs.join(", ")}</p>}
-            </article>
-          ))}
-        </div>
+        <section className="demo-section cw-reports-preview">
+          <div className="demo-section__heading">
+            <div>
+              <h2>Included calculation history &amp; audit trail</h2>
+              <p>Persisted module runs bundled into the PDF, Excel workbook, and presentation deliverables.</p>
+            </div>
+            <span className="dataset-count">{runs.length} PERSISTED RUNS</span>
+          </div>
+          <div className="demo-table-wrap">
+            <table className="demo-table">
+              <thead>
+                <tr>
+                  <th>Engineering module</th>
+                  <th>Status</th>
+                  <th>Version</th>
+                  <th>Missing inputs / Notes</th>
+                  <th>Run identifier</th>
+                </tr>
+              </thead>
+              <tbody>
+                {runs.map((run) => (
+                  <tr key={run.id}>
+                    <td><strong>{run.calculation_type.replace(/_/g, " ")}</strong></td>
+                    <td>
+                      <span className={`process-status ${run.status === "ready" ? "process-status--ready" : "process-status--blocked"}`}>
+                        {run.status.replace(/_/g, " ")}
+                      </span>
+                    </td>
+                    <td>{run.calculation_version}</td>
+                    <td>{run.missing_inputs.length > 0 ? run.missing_inputs.join(", ") : "Complete input basis"}</td>
+                    <td><code>{run.id.slice(0, 12)}…</code></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
       )}
     </section>
   );

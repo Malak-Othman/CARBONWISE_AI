@@ -4,9 +4,11 @@ import {
   applyEngineeringWorkbookImport,
   getApiErrorMessage,
   getEngineeringWorkbookImportPreview,
+  runProjectWorkflow,
   type Dataset,
   type EngineeringWorkbookImportPreview,
   type EngineeringWorkbookImportResult,
+  type ProjectWorkflowStatus,
 } from "./api";
 
 function displayValue(value: unknown): string {
@@ -31,8 +33,10 @@ export default function EngineeringWorkbookImport({
 }) {
   const [preview, setPreview] = useState<EngineeringWorkbookImportPreview | null>(null);
   const [result, setResult] = useState<EngineeringWorkbookImportResult | null>(null);
+  const [workflowStatus, setWorkflowStatus] = useState<ProjectWorkflowStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [applying, setApplying] = useState(false);
+  const [runningPipeline, setRunningPipeline] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -41,6 +45,7 @@ export default function EngineeringWorkbookImport({
     setLoading(true);
     setPreview(null);
     setResult(null);
+    setWorkflowStatus(null);
     setConfirmed(false);
     setError(null);
     void getEngineeringWorkbookImportPreview(dataset.id)
@@ -69,10 +74,31 @@ export default function EngineeringWorkbookImport({
         preview.content_sha256,
       );
       setResult(imported);
+      setRunningPipeline(true);
+      try {
+        const wf = await runProjectWorkflow(projectId, imported.scenarios[0]?.id ?? null);
+        setWorkflowStatus(wf);
+      } finally {
+        setRunningPipeline(false);
+      }
     } catch (requestError) {
       setError(getApiErrorMessage(requestError));
     } finally {
       setApplying(false);
+    }
+  }
+
+  async function rerunPipeline() {
+    if (!result || runningPipeline) return;
+    setRunningPipeline(true);
+    setError(null);
+    try {
+      const wf = await runProjectWorkflow(projectId, result.scenarios[0]?.id ?? null);
+      setWorkflowStatus(wf);
+    } catch (requestError) {
+      setError(getApiErrorMessage(requestError));
+    } finally {
+      setRunningPipeline(false);
     }
   }
 
@@ -199,7 +225,31 @@ export default function EngineeringWorkbookImport({
                 Required information is validated when a calculation runs. Missing or unsupported
                 inputs are reported by that run and are not filled from benchmark values.
               </small>
-              <small>Open Process Designer or Scenario Comparison to use the imported records.</small>
+              <small>Open Overview, Process Designer, Carbon Impact, Investment Center, or Reports Center to inspect the calculated results.</small>
+              {workflowStatus && (
+                <div className="workbook-import-notes">
+                  <strong>
+                    Pipeline status: {workflowStatus.status.replace(/_/g, " ")}
+                  </strong>
+                  <span>
+                    Stages completed:{" "}
+                    {workflowStatus.stages.filter((s) => s.status.startsWith("completed") || s.status === "ready").length}
+                    {" / "}
+                    {workflowStatus.stages.length}
+                  </span>
+                  {workflowStatus.blocking_reasons.length > 0 && (
+                    <small>Blocked: {workflowStatus.blocking_reasons.join(" · ")}</small>
+                  )}
+                </div>
+              )}
+              <button
+                className="button button--secondary"
+                type="button"
+                disabled={runningPipeline}
+                onClick={() => void rerunPipeline()}
+              >
+                {runningPipeline ? "Running pipeline…" : "Re-run Engineering Pipeline"}
+              </button>
               {result.calculation_notes.map((note) => <small key={note}>{note}</small>)}
             </div>
           ) : (
@@ -219,10 +269,10 @@ export default function EngineeringWorkbookImport({
               <button
                 className="button button--primary"
                 type="button"
-                disabled={!confirmed || applying || preview.worksheet_count === 0}
+                disabled={!confirmed || applying || runningPipeline || preview.worksheet_count === 0}
                 onClick={() => void applyImport()}
               >
-                {applying ? "Importing…" : "Import to engineering modules"}
+                {applying || runningPipeline ? "Importing & calculating…" : "Import & Run Engineering Pipeline"}
               </button>
             </div>
           )}

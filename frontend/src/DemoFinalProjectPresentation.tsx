@@ -14,7 +14,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { DEMO_DISCLAIMER, presentationDemo as demo } from "./presentationDemoData";
+import { presentationDemo as demo } from "./presentationDemoData";
 import PresentationPlant3D from "./PresentationPlant3D";
 import { ProcessFlowDiagram } from "./PresentationDemo";
 
@@ -338,7 +338,6 @@ export default function DemoFinalProjectPresentation({ onClose }: { onClose: () 
           <button type="button" onClick={onClose}>Exit presentation</button>
         </div>
       </header>
-      <div className="demo-presentation__disclaimer">{DEMO_DISCLAIMER}</div>
       {fullScreenError && <p className="demo-presentation__error" role="status">{fullScreenError}</p>}
       {showOverview ? (
         <nav className="demo-presentation__overview" aria-label="Presentation slide overview">

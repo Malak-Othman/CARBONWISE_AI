@@ -634,3 +634,535 @@ body,
     border-right: 0;
   }
 }
+
+/* ============================================================================
+   Demo-Matched Live Engineering Visual Identity
+   ============================================================================ */
+
+.engineering-command__header {
+  flex-wrap: wrap;
+  gap: 14px 20px;
+}
+
+.engineering-command__title-group {
+  min-width: 240px;
+}
+
+.engineering-command__controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px 12px;
+  max-width: 100%;
+}
+
+.engineering-command__controls select {
+  min-width: 185px;
+  max-width: 240px;
+}
+
+.cw-run-pipeline-btn {
+  height: 40px;
+  white-space: nowrap;
+  padding: 0 18px;
+  border-radius: 8px;
+  font-weight: 700;
+  background: #315ee8;
+  border-color: #315ee8;
+}
+
+.cw-run-pipeline-btn:hover {
+  background: #244dce;
+  border-color: #244dce;
+}
+
+.cw-command-hero {
+  margin-bottom: 18px;
+  box-shadow: 0 14px 30px rgba(16, 42, 86, 0.14);
+}
+
+.cw-hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.cw-diagnostic-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  padding: 12px 16px;
+  margin-bottom: 16px;
+  border-radius: 10px;
+  border: 1px solid #d7e3f4;
+  background: #ffffff;
+  color: #354a6b;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.cw-diagnostic-banner.is-warning {
+  border-left: 4px solid #d28a2e;
+  background: #fffdf7;
+}
+
+.cw-diagnostic-banner.is-blocked {
+  border-left: 4px solid #dc2626;
+  background: #fff8f8;
+}
+
+.cw-diagnostic-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  background: #eef4ff;
+  color: #244dce;
+}
+
+.cw-diagnostic-banner.is-warning .cw-diagnostic-pill {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.cw-diagnostic-banner.is-blocked .cw-diagnostic-pill {
+  background: #fee2e2;
+  color: #991b1b;
+}
+
+.cw-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+  margin-bottom: 20px;
+}
+
+.cw-kpi-grid .demo-metric {
+  border: 1px solid #e3e9f1;
+  border-top: 3px solid #315ee8;
+  border-radius: 11px;
+  background: #ffffff;
+  box-shadow: 0 5px 15px rgba(24, 42, 73, 0.04);
+  padding: 15px 18px;
+  min-height: 104px;
+}
+
+.cw-kpi-grid .demo-metric--accent {
+  border-color: #ccdafb;
+  border-top-color: #16856e;
+  background: linear-gradient(145deg, #f3f7ff, #ffffff);
+}
+
+.cw-kpi-grid .demo-metric span {
+  font-size: 10px;
+  letter-spacing: 0.07em;
+  color: #64748b;
+}
+
+.cw-kpi-grid .demo-metric strong {
+  font-size: 23px;
+  color: #172b4d;
+  white-space: nowrap;
+}
+
+.cw-kpi-grid .demo-metric small {
+  font-size: 11px;
+  color: #6b7b93;
+}
+
+/* Dataset Explorer & Workbook Import Alignment */
+.dataset-content {
+  min-width: 0;
+}
+
+.dataset-list-panel,
+.dataset-preview-panel {
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid #e3e9f1 !important;
+  box-shadow: 0 6px 20px rgba(22, 43, 84, 0.05) !important;
+}
+
+.dataset-preview,
+.dataset-preview__metrics,
+.dataset-worksheet,
+.dataset-sample,
+.dataset-table-wrap {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.dataset-preview__metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(115px, 1fr));
+  gap: 8px;
+}
+
+.dataset-preview__metrics > div {
+  min-width: 0;
+  padding: 10px 11px;
+  border: 1px solid #e3e9f1;
+  border-radius: 10px;
+  background: linear-gradient(180deg, #f8fbff, #ffffff);
+}
+
+.dataset-preview__metrics span {
+  font-size: 9.5px;
+  line-height: 1.3;
+  font-weight: 700;
+  color: #64748b;
+  overflow-wrap: break-word;
+}
+
+.dataset-preview__metrics strong {
+  font-size: 17px;
+  color: #172b4d;
+}
+
+.dataset-card__body strong,
+.dataset-card__body span,
+.dataset-card__body small {
+  font-size: 12px;
+}
+
+.dataset-card__body span,
+.dataset-card__body small {
+  font-size: 11px;
+}
+
+.dataset-worksheet {
+  border: 1px solid #e3e9f1;
+  border-radius: 10px;
+  background: #ffffff;
+  overflow: hidden;
+}
+
+.dataset-worksheet__summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 15px;
+  cursor: pointer;
+  list-style: none;
+  background: #f8fbff;
+}
+
+.dataset-worksheet__summary::-webkit-details-marker {
+  display: none;
+}
+
+.dataset-worksheet__summary h4 {
+  margin: 0;
+  color: #172b4d;
+  font-size: 13px;
+}
+
+.dataset-worksheet__summary small {
+  color: #64748b;
+  font-size: 11px;
+}
+
+.dataset-worksheet__body {
+  display: grid;
+  gap: 12px;
+  padding: 14px 15px;
+  border-top: 1px solid #e8eef6;
+}
+
+.dataset-table-wrap {
+  overflow-x: auto;
+  border: 1px solid #e3e9f1;
+  border-radius: 8px;
+}
+
+/* Process Designer Demo-Matched PFD */
+.cw-pfd-shell .engineering-pfd__toolbar {
+  flex-wrap: wrap;
+  gap: 10px 14px;
+}
+
+.cw-pfd-shell .engineering-pfd__toolbar-actions {
+  flex-wrap: wrap;
+}
+
+.cw-pfd-shell .engineering-pfd__workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 265px;
+  min-height: 440px;
+}
+
+.engineering-command__plant .cw-pfd-shell .engineering-pfd__workspace {
+  grid-template-columns: 1fr;
+  min-height: 260px;
+}
+
+.engineering-pfd__canvas-column {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border-right: 1px solid var(--cw-border);
+}
+
+.engineering-command__plant .engineering-pfd__canvas-column {
+  border-right: 0;
+  border-bottom: 1px solid var(--cw-border);
+}
+
+.cw-pfd-shell .engineering-pfd__canvas {
+  flex: 1 1 auto;
+  border-right: 0 !important;
+  min-height: 360px;
+  padding: 8px;
+  background:
+    linear-gradient(90deg, rgba(226, 234, 244, 0.55) 1px, transparent 1px),
+    linear-gradient(rgba(226, 234, 244, 0.55) 1px, transparent 1px),
+    #ffffff !important;
+  background-size: 24px 24px !important;
+}
+
+.engineering-command__plant .cw-pfd-shell .engineering-pfd__canvas,
+.engineering-command__plant .cw-pfd-shell .engineering-pfd__canvas svg {
+  min-height: 220px;
+}
+
+.cw-pfd-shell .engineering-pfd__canvas svg {
+  width: 100%;
+  height: auto;
+  min-height: 360px;
+  display: block;
+}
+
+.readiness-list button {
+  gap: 8px 10px;
+  padding: 10px 4px;
+}
+
+.readiness-list span {
+  white-space: normal;
+  line-height: 1.3;
+  font-size: 12px;
+}
+
+.readiness-list strong {
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+.cw-pfd-zones rect {
+  fill: #f8fafd;
+  stroke: #d7e2ee;
+  stroke-width: 1.5;
+  stroke-dasharray: 7 5;
+}
+
+.cw-pfd-zones text {
+  fill: #7a8798;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+}
+
+.cw-pfd-column,
+.cw-pfd-exchanger,
+.cw-pfd-vessel {
+  stroke: #526978 !important;
+  stroke-width: 2.2 !important;
+}
+
+.cw-pfd-head,
+.cw-pfd-internal {
+  fill: none !important;
+  stroke: #687d8b !important;
+  stroke-width: 1.9 !important;
+}
+
+.cw-pfd-level {
+  fill: none !important;
+  stroke: #718794 !important;
+  stroke-width: 1.9 !important;
+  stroke-dasharray: 5 4;
+}
+
+.cw-pfd-motor {
+  fill: #e8eef4 !important;
+  stroke: #405967 !important;
+  stroke-width: 2.2 !important;
+}
+
+.cw-pfd-pump {
+  fill: #7e8f99 !important;
+  stroke: #526976 !important;
+  stroke-width: 2 !important;
+}
+
+.cw-pfd-pump-hub {
+  fill: #eef2f4 !important;
+  stroke: #526976 !important;
+  stroke-width: 2 !important;
+}
+
+.cw-pfd-shell .pfd-node.is-active rect,
+.cw-pfd-shell .pfd-node.is-active circle {
+  fill: #e6efff !important;
+  stroke: #315ee8 !important;
+  stroke-width: 2.8 !important;
+}
+
+.cw-pfd-shell .pfd-line {
+  fill: none;
+  stroke-width: 3.4;
+  stroke-dasharray: none;
+  animation: none;
+}
+
+.cw-pfd-shell .pfd-line--feed {
+  stroke: #315ee8;
+}
+
+.cw-pfd-shell .pfd-line--co2 {
+  stroke: #16856e;
+  stroke-dasharray: 9 5;
+}
+
+.cw-pfd-shell .pfd-line--cooling {
+  stroke: #0891b2;
+}
+
+.cw-pfd-shell .pfd-line--thermal {
+  stroke: #d28a2e;
+  stroke-dasharray: 6 5;
+}
+
+.cw-pfd-stream-pill rect {
+  fill: #ffffff;
+  stroke: #d7e2ee;
+  stroke-width: 1.2;
+}
+
+.cw-pfd-stream-pill text {
+  fill: #344a6b;
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+}
+
+.pfd-stream-label.is-active .cw-pfd-stream-pill rect {
+  fill: #eef4ff;
+  stroke: #315ee8;
+}
+
+.cw-pfd-shell .pfd-label text:first-of-type {
+  fill: #172b4d;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.cw-pfd-shell .pfd-label text:last-of-type {
+  fill: #65758b;
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.cw-pfd-legend {
+  border-top: 1px solid #e8edf3;
+  background: #fbfcfe;
+}
+
+/* Reports Center Demo Alignment */
+.cw-reports-page {
+  gap: 18px;
+}
+
+.cw-reports-toolbar {
+  border-color: #e3e9f1 !important;
+  box-shadow: 0 5px 15px rgba(24, 42, 73, 0.04) !important;
+}
+
+.cw-reports-hero {
+  grid-template-columns: minmax(0, 1.25fr) minmax(260px, 0.95fr);
+  padding-right: 24px;
+  box-shadow: 0 14px 30px rgba(16, 42, 86, 0.14);
+}
+
+.cw-reports-readiness {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  padding: 20px 0;
+}
+
+.cw-readiness-stat {
+  display: grid;
+  gap: 3px;
+  padding: 13px 15px;
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+}
+
+.cw-readiness-stat span {
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #bfd5f2;
+}
+
+.cw-readiness-stat strong {
+  font-size: 24px;
+  line-height: 1.05;
+  color: #ffffff;
+}
+
+.cw-readiness-stat small {
+  font-size: 11px;
+  color: #c9d9ed;
+}
+
+.cw-readiness-stat--ok strong {
+  color: #6ee7b7;
+}
+
+.cw-readiness-stat--warn strong {
+  color: #fcd34d;
+}
+
+.cw-report-card {
+  padding: 20px !important;
+  border-color: #e3e9f1 !important;
+  box-shadow: 0 5px 15px rgba(24, 42, 73, 0.04) !important;
+}
+
+.cw-report-card h3 {
+  font-size: 16px !important;
+  margin-top: 4px !important;
+}
+
+.cw-report-card p {
+  font-size: 12.5px !important;
+  line-height: 1.55 !important;
+  margin-bottom: 12px !important;
+}
+
+.cw-reports-preview h2 {
+  font-size: 17px;
+}
+
+@media (max-width: 1080px) {
+  .cw-pfd-shell .engineering-pfd__workspace,
+  .cw-reports-hero {
+    grid-template-columns: 1fr;
+  }
+  .cw-reports-readiness {
+    padding: 0 28px 24px;
+  }
+}

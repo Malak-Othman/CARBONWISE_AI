@@ -218,14 +218,101 @@ def _material_warnings(properties: list[dict[str, Any]]) -> list[str]:
     return list(dict.fromkeys(warnings))
 
 
+_ALLOWED_DATA_CLASSIFICATIONS = {
+    "experimental_observation",
+    "literature_value",
+    "engineering_assumption",
+    "user_input",
+    "unverified_benchmark",
+    "unknown",
+}
+
+
+def _normalize_material_properties(
+    properties: Any,
+    *,
+    fallback_provenance: str | None = None,
+) -> list[dict[str, Any]]:
+    if not isinstance(properties, list):
+        return []
+    normalized: list[dict[str, Any]] = []
+    for index, raw in enumerate(properties):
+        if hasattr(raw, "model_dump"):
+            raw = raw.model_dump(mode="json")
+        if not isinstance(raw, dict):
+            continue
+        if "label" in raw and "value" in raw:
+            label = str(raw.get("label") or "").strip()[:120]
+            if not label:
+                continue
+            value_text = "" if raw.get("value") is None else str(raw.get("value"))[:2000]
+            raw_unit = raw.get("unit")
+            unit = str(raw_unit).strip()[:80] if raw_unit is not None and str(raw_unit).strip() else None
+            raw_unit_source = raw.get("unit_source")
+            unit_source = (
+                str(raw_unit_source).strip()[:500]
+                if raw_unit_source is not None and str(raw_unit_source).strip()
+                else None
+            )
+            classification = str(raw.get("classification") or "user_input").strip()
+            if classification not in _ALLOWED_DATA_CLASSIFICATIONS:
+                classification = "engineering_assumption" if "assum" in classification.lower() else "unknown"
+            raw_prov = raw.get("provenance")
+            provenance = (
+                str(raw_prov).strip()[:1000]
+                if raw_prov is not None and str(raw_prov).strip()
+                else (fallback_provenance[:1000] if fallback_provenance else None)
+            )
+            normalized.append({
+                "label": label,
+                "value": value_text,
+                "is_quantitative": bool(raw.get("is_quantitative", False)),
+                "unit": unit,
+                "unit_source": unit_source,
+                "classification": classification,
+                "provenance": provenance,
+            })
+            continue
+
+        # Normalize legacy/assumption register property dicts into MaterialPropertyRead shape
+        item_id = str(raw.get("Assumption_ID") or raw.get("id") or f"Property {index + 1}").strip()
+        desc = str(raw.get("Description") or raw.get("name") or raw.get("parameter") or "").strip()
+        label = (f"{item_id} - {desc}" if desc else item_id)[:120]
+        raw_val = raw.get("Assumed_Value")
+        if raw_val is None:
+            raw_val = raw.get("value")
+        value_text = "" if raw_val is None else str(raw_val)[:2000]
+        is_quant = isinstance(raw_val, (int, float)) and not isinstance(raw_val, bool)
+        raw_unit = raw.get("Unit") or raw.get("unit")
+        unit = str(raw_unit).strip()[:80] if raw_unit is not None and str(raw_unit).strip() else None
+        status_text = str(raw.get("Confidence_Status") or raw.get("classification") or "").upper()
+        classification = "engineering_assumption" if "ASSUM" in status_text else "unknown"
+        prov_parts = [str(raw.get(k)).strip() for k in ("Reason", "Affected_Modules", "Real_Data_Replacement") if raw.get(k)]
+        provenance = ("; ".join(prov_parts) or fallback_provenance or "")[:1000] or None
+        normalized.append({
+            "label": label,
+            "value": value_text,
+            "is_quantitative": is_quant,
+            "unit": unit,
+            "unit_source": fallback_provenance[:500] if unit and fallback_provenance else None,
+            "classification": classification,
+            "provenance": provenance,
+        })
+    return normalized
+
+
 def _material_read(material: MaterialRecord) -> MaterialRead:
+    normalized_properties = _normalize_material_properties(
+        material.properties,
+        fallback_provenance=material.source_reference,
+    )
     return MaterialRead.model_validate(
         {
             "id": material.id,
             "project_id": material.project_id,
             "name": material.name,
             "description": material.description,
-            "properties": material.properties,
+            "properties": normalized_properties,
             "material_family": material.material_family,
             "supported_technologies": material.supported_technologies or [],
             "source_reference": material.source_reference,
@@ -239,7 +326,7 @@ def _material_read(material: MaterialRecord) -> MaterialRead:
             "version": material.version,
             "created_at": material.created_at,
             "updated_at": material.updated_at,
-            "warnings": _material_warnings(material.properties),
+            "warnings": _material_warnings(normalized_properties),
         }
     )
 
@@ -299,14 +386,27 @@ def _create_material(
     material_family: str = "unclassified",
     supported_technologies: list[str] | None = None,
 ) -> MaterialRecord:
+    from backend.app.services.material_selection import classify_material_family
+
+    normalized_props = _normalize_material_properties(
+        properties, fallback_provenance=source_reference
+    )
+    resolved_family = material_family
+    if not resolved_family or resolved_family == "unclassified":
+        resolved_family = classify_material_family(
+            name,
+            description=description,
+            properties=normalized_props,
+            source_reference=source_reference,
+        )
     approval_time = datetime.now(timezone.utc) if mapping_approved else None
     material = MaterialRecord(
         project_id=project_id,
         owner_id=user_id,
         name=name,
         description=description,
-        properties=properties,
-        material_family=material_family,
+        properties=normalized_props,
+        material_family=resolved_family,
         supported_technologies=supported_technologies or [],
         source_reference=source_reference,
         source_dataset_id=source_dataset_id,
@@ -618,7 +718,7 @@ def update_material(
         raise _not_found("Material")
     for field, value in payload.model_dump(exclude_unset=True).items():
         if field == "properties":
-            value = [item.model_dump(mode="json") for item in value]
+            value = _normalize_material_properties(value, fallback_provenance=material.source_reference)
         setattr(material, field, value)
     material.version += 1
     session.add(

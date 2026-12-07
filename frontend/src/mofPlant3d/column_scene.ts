@@ -99,18 +99,21 @@ export class ColumnScene {
     this.renderer = new THREE.WebGLRenderer({ antialias: true });
     this.renderer.setSize(w, h);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.05;
     this.container.appendChild(this.renderer.domElement);
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
     this.controls.target.set(0, 3.2, 0);
 
-    this.scene.add(new THREE.HemisphereLight(0xe0f2fe, 0x1e293b, 1.05));
-    const dir = new THREE.DirectionalLight(0xffffff, 1.4);
+    this.scene.add(new THREE.HemisphereLight(0xf4f8fc, 0x64748b, 1.15));
+    const dir = new THREE.DirectionalLight(0xfffcf5, 1.45);
     dir.position.set(7, 11, 9);
     this.scene.add(dir);
 
-    const floor = new THREE.GridHelper(16, 16, 0x334155, 0x1e293b);
+    const floor = new THREE.GridHelper(16, 16, 0x94a3b8, 0xcbd5e1);
     this.scene.add(floor);
 
     this.raycaster = new THREE.Raycaster();
@@ -360,7 +363,7 @@ export class ColumnScene {
 
   setTheme(theme: string) {
     const isLight = theme === "light";
-    (this.scene.background as THREE.Color).setHex(isLight ? 0xf1f5f9 : 0x090f1d);
+    (this.scene.background as THREE.Color).setHex(isLight ? 0xdce5eb : 0x090f1d);
   }
 
   resetCamera() {

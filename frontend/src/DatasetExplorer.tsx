@@ -425,10 +425,10 @@ export default function DatasetExplorer({
       </div>
 
       <div className="dataset-toolbar surface-card">
-        <div className="dataset-toolbar__copy">
+          <div className="dataset-toolbar__copy">
           <div className="section-kicker">PROJECT DATA</div>
           <h2>Project datasets</h2>
-          <p>Upload a CSV or Excel workbook once to discover project data and source provenance.</p>
+          <p>Upload a CSV, Excel workbook, or JSON dataset once to discover project data and source provenance.</p>
         </div>
         <div className="dataset-toolbar__controls">
           <label className="dataset-project-select">
@@ -451,10 +451,10 @@ export default function DatasetExplorer({
             {uploading ? "Uploading…" : "Upload dataset"}
             <input
               type="file"
-              accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+              accept=".csv,.xlsx,.json,text/csv,application/json,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
               onChange={(event) => void handleUpload(event)}
               disabled={!selectedProjectId || uploading}
-              aria-label="Upload CSV or XLSX dataset"
+              aria-label="Upload CSV, XLSX, or JSON dataset"
             />
           </label>
         </div>
@@ -576,59 +576,61 @@ export default function DatasetExplorer({
                   <div><span>Rows across workbook</span><strong>{preview.row_count.toLocaleString()}</strong></div>
                   <div><span>Columns across workbook</span><strong>{preview.column_count}</strong></div>
                 </div>
-                {sheets.map((sheet) => (
-                  <section className="dataset-worksheet" key={sheet.sheet_name}>
-                    <div className="dataset-list-heading">
+                {sheets.map((sheet, sheetIndex) => (
+                  <details className="dataset-worksheet" key={sheet.sheet_name} open={sheetIndex === 0}>
+                    <summary className="dataset-worksheet__summary">
                       <div>
                         <h4>{sheet.sheet_name}</h4>
                         <small>
-                          {moduleForWorksheet(sheet.sheet_name) ?? "Module not confidently identified"}
+                          {moduleForWorksheet(sheet.sheet_name) ?? "General workbook sheet"}
                         </small>
                       </div>
                       <span className="dataset-count">
                         {sheet.row_count.toLocaleString()} ROWS · {sheet.column_count} COLUMNS
                       </span>
-                    </div>
-                    {sheet.warnings.map((warning) => (
-                      <p className="dataset-warning" key={warning}>{warning}</p>
-                    ))}
-                    <div className="dataset-column-list">
-                      <h5>Column structure</h5>
-                      {sheet.columns.map((column, index) => (
-                        <div className="dataset-column-row" key={`${index}-${column.name}`}>
-                          <span className="dataset-column-row__index">{String(index + 1).padStart(2, "0")}</span>
-                          <strong title={column.name}>{column.name || "(blank header)"}</strong>
-                          <span>{column.detected_type}</span>
-                          <small>{column.missing_count.toLocaleString()} missing</small>
-                        </div>
+                    </summary>
+                    <div className="dataset-worksheet__body">
+                      {sheet.warnings.map((warning) => (
+                        <p className="dataset-warning" key={warning}>{warning}</p>
                       ))}
-                    </div>
-                    {sheet.preview_rows.length > 0 && (
-                      <div className="dataset-sample">
-                        <h5>Sample rows</h5>
-                        <div className="dataset-table-wrap">
-                          <table>
-                            <thead>
-                              <tr>
-                                {sheet.columns.map((column, index) => (
-                                  <th key={`${index}-${column.name}`}>{column.name || "(blank)"}</th>
-                                ))}
-                              </tr>
-                            </thead>
-                            <tbody>
-                              {sheet.preview_rows.map((row, rowIndex) => (
-                                <tr key={rowIndex}>
-                                  {row.map((value, columnIndex) => (
-                                    <td key={columnIndex}>{value === null || value === "" ? "—" : String(value)}</td>
+                      <div className="dataset-column-list">
+                        <h5>Column structure</h5>
+                        {sheet.columns.map((column, index) => (
+                          <div className="dataset-column-row" key={`${index}-${column.name}`}>
+                            <span className="dataset-column-row__index">{String(index + 1).padStart(2, "0")}</span>
+                            <strong title={column.name}>{column.name || "(blank header)"}</strong>
+                            <span>{column.detected_type}</span>
+                            <small>{column.missing_count.toLocaleString()} missing</small>
+                          </div>
+                        ))}
+                      </div>
+                      {sheet.preview_rows.length > 0 && (
+                        <div className="dataset-sample">
+                          <h5>Sample rows</h5>
+                          <div className="dataset-table-wrap">
+                            <table>
+                              <thead>
+                                <tr>
+                                  {sheet.columns.map((column, index) => (
+                                    <th key={`${index}-${column.name}`}>{column.name || "(blank)"}</th>
                                   ))}
                                 </tr>
-                              ))}
-                            </tbody>
-                          </table>
+                              </thead>
+                              <tbody>
+                                {sheet.preview_rows.map((row, rowIndex) => (
+                                  <tr key={rowIndex}>
+                                    {row.map((value, columnIndex) => (
+                                      <td key={columnIndex}>{value === null || value === "" ? "—" : String(value)}</td>
+                                    ))}
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
                         </div>
-                      </div>
-                    )}
-                  </section>
+                      )}
+                    </div>
+                  </details>
                 ))}
               </div>
             ) : null}
@@ -648,8 +650,7 @@ export default function DatasetExplorer({
             </p>
           )}
           {selectedProjectId && selectedDataset && preview && !previewLoading && (
-            <details className="dataset-advanced-settings">
-              <summary>Advanced Settings</summary>
+            <>
               {selectedDataset.file_format === "xlsx" && (
                 <EngineeringWorkbookImport
                   key={`engineering-import:${selectedDataset.id}`}
@@ -657,14 +658,17 @@ export default function DatasetExplorer({
                   dataset={selectedDataset}
                 />
               )}
-              <ScientificDataPipeline
-                key={selectedDataset.id}
-                projectId={selectedProjectId}
-                dataset={selectedDataset}
-                preview={preview}
-                onUnsavedChangesChange={reportPipelineUnsavedChanges}
-              />
-            </details>
+              <details className="dataset-advanced-settings">
+                <summary>Advanced Settings (Custom Column Mapping &amp; Pipeline)</summary>
+                <ScientificDataPipeline
+                  key={selectedDataset.id}
+                  projectId={selectedProjectId}
+                  dataset={selectedDataset}
+                  preview={preview}
+                  onUnsavedChangesChange={reportPipelineUnsavedChanges}
+                />
+              </details>
+            </>
           )}
         </>
       )}

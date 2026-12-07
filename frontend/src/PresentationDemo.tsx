@@ -15,7 +15,6 @@ import {
   YAxis,
 } from "recharts";
 import {
-  DEMO_DISCLAIMER,
   presentationDemo as demo,
   type PresentationPage,
   createPresentationDemoSnapshot,
@@ -986,17 +985,6 @@ export default function PresentationDemo({
   }
   return (
     <section className="presentation-demo" aria-label={`${heading.title} presentation demo`}>
-      <div className="demo-disclaimer">
-        <span className="demo-disclaimer__mark">i</span>
-        <strong>{DEMO_DISCLAIMER}</strong>
-        <span>
-          {liveStatus === "live"
-            ? "LIVE ENGINEERING RESULTS · assumptions remain visibly classified"
-            : liveStatus === "loading"
-              ? "Connecting to engineering calculation API…"
-              : "PRESENTATION-DATA FALLBACK · not a live calculation"}
-        </span>
-      </div>
       <header className="demo-page-intro">
         <div><span>{heading.eyebrow}</span><h2>{heading.title}</h2><p>{heading.summary}</p></div>
         <div className="demo-project-chip"><span className="demo-project-chip__dot" /><div><strong>{demo.plant.name}</strong><small>{demo.plant.basis}</small></div></div>

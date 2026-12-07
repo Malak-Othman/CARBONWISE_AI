@@ -34,6 +34,40 @@ _SHEETS = {
     "6mlvalidationdata": ("Excluded research data", "excluded"),
     "7energyheatbalance": ("Energy Analysis", "energy_analysis"),
 }
+_MASTER_SHEETS = {
+    "index": ("Workbook Notes", "workbook_notes"),
+    "assumptionsregister": ("Workbook Notes", "workbook_notes"),
+    "completenessmatrix": ("Workbook Notes", "workbook_notes"),
+    "moduledatamapping": ("Workbook Notes", "workbook_notes"),
+    "01plantbasis": ("Plant & Flue Gas", "plant_flue_gas"),
+    "01fluegascomp": ("Plant & Flue Gas", "plant_flue_gas"),
+    "01plantemissions": ("Plant & Flue Gas", "plant_flue_gas"),
+    "02technologies": ("Technology & Adsorbent", "technology_adsorbent"),
+    "02techscreening": ("Technology & Adsorbent", "technology_adsorbent"),
+    "03materialssolvents": ("Technology & Adsorbent", "technology_adsorbent"),
+    "03materialranking": ("Technology & Adsorbent", "technology_adsorbent"),
+    "04processconfigs": ("Equipment Design", "equipment_design"),
+    "04massbalance": ("Plant & Flue Gas", "plant_flue_gas"),
+    "04energybalance": ("Energy Analysis", "energy_analysis"),
+    "05equipmentdesign": ("Equipment Design", "equipment_design"),
+    "06utilities": ("Energy Analysis", "energy_analysis"),
+    "07capexbreakdown": ("Economic Analysis", "economic_analysis"),
+    "07opexbreakdown": ("Economic Analysis", "economic_analysis"),
+    "07teasummary": ("Economic Analysis", "economic_analysis"),
+    "08lcafactors": ("Environmental Analysis", "environmental_analysis"),
+    "08lcaresults": ("Environmental Analysis", "environmental_analysis"),
+    "09scenarios": ("Scenario Comparison", "scenario_comparison"),
+    "09sensitivityvars": ("Scenario Comparison", "scenario_comparison"),
+    "09optimizervars": ("Scenario Comparison", "scenario_comparison"),
+    "09optimizeroutcomes": ("Scenario Comparison", "scenario_comparison"),
+    "10pilotplant": ("Equipment Design", "equipment_design"),
+    "11equations": ("Excluded research data", "excluded"),
+    "11testcases": ("Excluded research data", "excluded"),
+    "12pfdnodes": ("Equipment Design", "equipment_design"),
+    "12pfdstreams": ("Equipment Design", "equipment_design"),
+    "12plant3dlayout": ("Equipment Design", "equipment_design"),
+    "validationtestresults": ("Excluded research data", "excluded"),
+}
 _FIELD_TARGETS: dict[str, dict[str, tuple[str, str, str]]] = {
     "plant_flue_gas": {
         "industry": ("process_source.industry_code", "text", "compatible"),
@@ -156,7 +190,7 @@ _ITEM_TARGETS: dict[str, dict[str, tuple[str, str, str]]] = {
     "economic_analysis": {
         "5.1a": ("phase3.carbon.annual_capture_benchmark", "number", "metadata_only"),
         "5.1b": ("phase3.tea.plant_lifetime_years", "number", "compatible"),
-        "5.1c": ("phase3.tea.operating_hours_and_capacity_factor", "text", "metadata_only"),
+        "5.1c": ("phase3.tea.operating_hours_per_year", "text", "compatible"),
         "5.2": ("phase3.tea.equipment_capex", "number", "metadata_only"),
         "5.3a": ("phase3.tea.installation_capex", "number", "metadata_only"),
         "5.3b": ("phase3.tea.total_installed_capex", "number", "metadata_only"),
@@ -165,7 +199,7 @@ _ITEM_TARGETS: dict[str, dict[str, tuple[str, str, str]]] = {
         "5.5": ("phase3.energy.electricity_cost_reference", "text", "metadata_only"),
         "5.6": ("phase3.energy.thermal_cost_reference", "text", "metadata_only"),
         "5.7c": ("phase3.tea.annual_fixed_opex", "number", "metadata_only"),
-        "5.9": ("phase3.tea.financial_terms", "text", "metadata_only"),
+        "5.9": ("phase3.tea.discount_rate_fraction", "text", "compatible"),
         "5.10": ("phase3.energy.electricity_emission_factor", "text", "provenance_missing"),
         "5.11": ("phase3.carbon.net_avoided_benchmark", "text", "metadata_only"),
         "5.12": ("phase3.tea.lcoc_benchmark", "text", "metadata_only"),
@@ -281,6 +315,170 @@ def _item_field_mapping(module_key: str, item_code: str) -> tuple[str, str, str]
     return _ITEM_TARGETS.get(module_key, {}).get(item_code)
 
 
+def _master_classification(source_type: Any, data_status: Any, module_key: str) -> tuple[str, str]:
+    joined = f"{source_type or ''} {data_status or ''}".casefold()
+    if module_key == "excluded":
+        return "unverified_benchmark", "excluded"
+    if "user_input" in joined:
+        return "user_input", "user_supplied"
+    if "source_verified" in joined or "standard_definition" in joined:
+        return "published_experimental_data", "user_supplied"
+    if "calculated" in joined:
+        return "calculated_value", "scenario_assumption"
+    if "assumed" in joined or "assumption" in joined or "synthetic" in joined:
+        return "engineering_assumption", "scenario_assumption"
+    return "engineering_assumption", "scenario_assumption"
+
+
+def _inspect_master_database_workbook(
+    formula_book: Any,
+    value_book: Any,
+    workbook_name: str,
+    dataset_id: str,
+    content_sha256: str,
+) -> dict[str, Any]:
+    worksheets: list[dict[str, Any]] = []
+    warnings: list[str] = []
+    for formula_sheet in formula_book.worksheets:
+        value_sheet = value_book[formula_sheet.title]
+        sheet_key = _key(formula_sheet.title)
+        module, module_key = _MASTER_SHEETS.get(sheet_key, ("Unmapped worksheet", "unmapped"))
+        rows = [
+            row
+            for row in value_sheet.iter_rows(values_only=True)
+            if any(value is not None and (not isinstance(value, str) or value.strip()) for value in row)
+        ]
+        fields: list[dict[str, Any]] = []
+        raw_rows: list[dict[str, Any]] = []
+        if not rows:
+            warnings.append(f"{formula_sheet.title}: worksheet is empty.")
+            worksheets.append({
+                "sheet_name": formula_sheet.title,
+                "module": module,
+                "module_key": module_key,
+                "row_count": 0,
+                "field_count": 0,
+                "fields": fields,
+                "raw_rows": raw_rows,
+            })
+            continue
+        headers = [str(cell or f"col_{idx}").strip() for idx, cell in enumerate(rows[0], start=1)]
+        header_keys = [_key(cell) for cell in headers]
+        is_kv = "parametername" in header_keys and "value" in header_keys
+        for row_number, row in enumerate(rows[1:], start=2):
+            row_dict = {
+                headers[idx]: _cell_value(row[idx] if idx < len(row) else None)
+                for idx in range(len(headers))
+            }
+            raw_rows.append({"row_number": row_number, **row_dict})
+            if is_kv:
+                param_name = str(row_dict.get(headers[header_keys.index("parametername")]) or "").strip()
+                raw_val = row_dict.get(headers[header_keys.index("value")])
+                unit_val = row_dict.get(headers[header_keys.index("unit")]) if "unit" in header_keys else None
+                data_status = row_dict.get(headers[header_keys.index("datastatus")]) if "datastatus" in header_keys else None
+                source_type = row_dict.get(headers[header_keys.index("sourcetype")]) if "sourcetype" in header_keys else None
+                classification, verification = _master_classification(source_type, data_status, module_key)
+                mapped_val = raw_val
+                if isinstance(raw_val, str):
+                    try:
+                        mapped_val = float(raw_val)
+                    except ValueError:
+                        mapped_val = raw_val
+                target_prefix = (
+                    "master_database"
+                    if module_key != "excluded"
+                    else None
+                )
+                fields.append({
+                    "row_number": row_number,
+                    "input_label": param_name or f"Row {row_number}",
+                    "value": raw_val,
+                    "unit": unit_val,
+                    "data_status": str(data_status) if data_status is not None else None,
+                    "module": module,
+                    "worksheet_name": formula_sheet.title,
+                    "target_field": f"{target_prefix}.{sheet_key}.{param_name}" if target_prefix and param_name else None,
+                    "status": "unmapped" if module_key == "excluded" else ("missing" if raw_val is None else "mapped"),
+                    "issue": "Excluded research/test table retained for validation only." if module_key == "excluded" else (None if raw_val is not None else "Missing parameter value."),
+                    "calculation_compatibility": "unavailable" if module_key == "excluded" else "compatible",
+                    "conversion_note": None,
+                    "item_code": str(row_dict.get(headers[0]) or ""),
+                    "source_column": "value",
+                    "source_column_index": header_keys.index("value"),
+                    "source_basis": str(row_dict.get("operating_conditions") or row_dict.get("assumption_level") or ""),
+                    "source_reference": str(row_dict.get("notes") or source_type or ""),
+                    "mapped_value": mapped_val,
+                    "data_classification": classification,
+                    "verification_status": verification,
+                })
+            else:
+                label = str(
+                    row_dict.get("name")
+                    or row_dict.get("component")
+                    or row_dict.get("cost_item")
+                    or row_dict.get("source")
+                    or row_dict.get("Description")
+                    or row_dict.get("Module")
+                    or row_dict.get("Domain_Folder")
+                    or row_dict.get(headers[0])
+                    or f"Row {row_number}"
+                )
+                data_status = row_dict.get("data_status") or row_dict.get("Confidence_Status")
+                source_type = row_dict.get("source_type")
+                classification, verification = _master_classification(source_type, data_status, module_key)
+                fields.append({
+                    "row_number": row_number,
+                    "input_label": label,
+                    "value": row_dict.get("value") if "value" in row_dict else row_dict.get(headers[min(2, len(headers) - 1)]),
+                    "unit": row_dict.get("unit") or row_dict.get("mw_unit") or row_dict.get("consumption_unit"),
+                    "data_status": str(data_status) if data_status is not None else None,
+                    "module": module,
+                    "worksheet_name": formula_sheet.title,
+                    "target_field": None if module_key == "excluded" else f"master_database.{sheet_key}.{_key(label)}",
+                    "status": "unmapped" if module_key == "excluded" else "mapped",
+                    "issue": "Excluded test/equation record." if module_key == "excluded" else None,
+                    "calculation_compatibility": "unavailable" if module_key == "excluded" else "compatible",
+                    "conversion_note": None,
+                    "item_code": str(row_dict.get(headers[0]) or ""),
+                    "source_column": headers[0],
+                    "source_column_index": 0,
+                    "source_basis": str(row_dict.get("notes") or row_dict.get("basis") or ""),
+                    "source_reference": str(row_dict.get("equation") or row_dict.get("boundary") or ""),
+                    "mapped_value": row_dict,
+                    "data_classification": classification,
+                    "verification_status": verification,
+                })
+        worksheets.append({
+            "sheet_name": formula_sheet.title,
+            "module": module,
+            "module_key": module_key,
+            "row_count": max(len(rows) - 1, 0),
+            "field_count": len(fields),
+            "fields": fields,
+            "raw_rows": raw_rows,
+        })
+
+    all_fields = [field for worksheet in worksheets for field in worksheet["fields"]]
+    return {
+        "dataset_id": dataset_id,
+        "workbook_name": workbook_name,
+        "content_sha256": content_sha256,
+        "workbook_schema": "master_engineering_database",
+        "worksheet_count": len(worksheets),
+        "worksheets_read": len(worksheets),
+        "recognized_field_count": sum(field["target_field"] is not None for field in all_fields),
+        "unmapped_field_count": sum(field["status"] == "unmapped" for field in all_fields),
+        "missing_value_count": sum(field["status"] == "missing" for field in all_fields),
+        "invalid_value_count": sum(field["status"] == "invalid" for field in all_fields),
+        "worksheets": worksheets,
+        "warnings": warnings,
+        "calculation_notes": [
+            "Detected CARBONWISE Master Engineering Database multi-sheet schema (01_Plant_Basis, 01_Flue_Gas_Comp, 09_Scenarios, utilities, TEA, LCA, and PFD layout).",
+            "User-input plant basis values retain source_type USER_INPUT provenance; synthetic assumptions and calculated benchmarks remain labeled separately.",
+        ],
+    }
+
+
 def inspect_engineering_workbook(
     content: bytes,
     workbook_name: str,
@@ -307,6 +505,19 @@ def inspect_engineering_workbook(
         if formula_book is not None:
             formula_book.close()
         raise WorkbookImportError("The stored XLSX workbook could not be read safely.") from error
+    sheet_keys = {_key(ws.title) for ws in formula_book.worksheets}
+    if "01plantbasis" in sheet_keys and "01fluegascomp" in sheet_keys:
+        try:
+            return _inspect_master_database_workbook(
+                formula_book,
+                value_book,
+                workbook_name,
+                dataset_id,
+                content_sha256,
+            )
+        finally:
+            formula_book.close()
+            value_book.close()
     worksheets: list[dict[str, Any]] = []
     warnings: list[str] = []
     try:
@@ -467,7 +678,13 @@ def inspect_engineering_workbook(
                             ):
                                 field_classification = "unverified_benchmark"
                                 verification_status = "unverified"
-                            elif any(term in str(source_basis or "").casefold() for term in ("assum", "illustrative")):
+                            elif (
+                                module_key == "economic_analysis"
+                                and str(item_code or "") in {
+                                    "5.1b", "5.1c", "5.2", "5.3a", "5.3b", "5.4a", "5.4b",
+                                    "5.5", "5.6", "5.7a", "5.7b", "5.7c", "5.8", "5.9", "5.10",
+                                }
+                            ) or any(term in str(source_basis or "").casefold() for term in ("assum", "illustrative")):
                                 field_classification = "engineering_assumption"
                                 verification_status = "scenario_assumption"
                             elif (
@@ -967,7 +1184,15 @@ def imported_workbook_snapshot(preview: dict[str, Any]) -> dict[str, Any]:
             except (InvalidOperation, ValueError, TypeError):
                 pass
 
-    def phase3_record(item_code: str, value: Any, unit: str, basis: str) -> dict[str, Any]:
+    def phase3_record(
+        item_code: str,
+        value: Any,
+        unit: str,
+        basis: str,
+        *,
+        data_classification: str | None = None,
+        base_year: str | None = None,
+    ) -> dict[str, Any]:
         measurement = item_measurement(item_code)
         field = fields_by_item[item_code]
         source = measurement["source"] if measurement else {}
@@ -975,16 +1200,24 @@ def imported_workbook_snapshot(preview: dict[str, Any]) -> dict[str, Any]:
             f"{preview['workbook_name']} / {source.get('worksheet')} row "
             f"{source.get('row')} column {source.get('column')}"
         )
-        return {
+        classification = data_classification or field.get("data_classification", "unverified_benchmark")
+        payload = {
             "value": value,
             "unit": unit,
             "source": source_text,
             "source_reference": field.get("source_reference") or source_text,
-            "data_classification": field.get("data_classification", "unverified_benchmark"),
-            "verification_status": field.get("verification_status", "unverified"),
+            "data_classification": classification,
+            "verification_status": (
+                "scenario_assumption"
+                if classification == "engineering_assumption"
+                else field.get("verification_status", "unverified")
+            ),
             "data_status": field.get("source_basis"),
             "basis": basis,
         }
+        if base_year is not None:
+            payload["base_year"] = base_year
+        return payload
 
     def amount_from_item(
         item_code: str,
@@ -1007,23 +1240,69 @@ def imported_workbook_snapshot(preview: dict[str, Any]) -> dict[str, Any]:
         lifetime = item_measurement("5.1b")
         terms = fields_by_item.get("5.9")
         discount_rate = amount_from_item("5.9", r"Discount rate:\s*([\d.]+)\s*%")
+        base_year_num = amount_from_item("5.9", r"Base\s*Year:\s*(\d{4})")
+        base_year = str(int(base_year_num)) if base_year_num is not None else "2024"
+        phase3_defaults["tea"]["currency"] = "USD"
+        phase3_defaults["tea"]["base_year"] = base_year
+        target_ws = next(
+            (ws for ws in worksheet_values if ws.get("sheet_name") == "5_TEA_&_Financials"),
+            None,
+        )
+        for derived_key, derived_val in (("currency", "USD"), ("base_year", base_year)):
+            derived_rec = {
+                "label": derived_key,
+                "value": derived_val,
+                "unit": None,
+                "data_status": "Financial basis",
+                "source": {"workbook": preview["workbook_name"], "worksheet": "5_TEA_&_Financials", "row": 19},
+                "classification": "engineering_assumption",
+                "target_field": f"phase3.tea.{derived_key}",
+                "status": "mapped",
+            }
+            if target_ws is not None:
+                target_ws["fields"].append(derived_rec)
+            modules.setdefault("economic_analysis", []).append(derived_rec)
         if capex:
-            phase3_defaults["tea"]["total_installed_capex"] = phase3_record(
-                "5.3b",
-                capex["value"],
-                str(capex["unit"] or "USD"),
-                "Total capital expenditure as reported in the workbook.",
-            )
+            capex_unit = str(capex.get("unit") or "USD").replace("($)", "").strip() or "USD"
+            phase3_defaults["tea"]["total_installed_capex"] = {
+                **phase3_record(
+                    "5.3b",
+                    capex["value"],
+                    capex_unit,
+                    "Total capital expenditure as reported in the workbook.",
+                    data_classification="engineering_assumption",
+                    base_year=base_year,
+                ),
+                "currency": "USD",
+            }
+        annual_elec_cost = amount_from_item("5.5", r"Annual:\s*\$?\s*([\d,]+(?:\.\d+)?)")
+        annual_steam_cost = amount_from_item("5.6", r"Annual:\s*\$?\s*([\d,]+(?:\.\d+)?)")
         if opex:
-            phase3_defaults["tea"]["annual_fixed_opex"] = phase3_record(
-                "5.7c",
-                opex["value"],
-                str(opex["unit"] or "USD/yr"),
-                "Annual OPEX as reported in the workbook.",
+            opex_unit = str(opex.get("unit") or "USD/yr").replace("($)", "").strip() or "USD/yr"
+            raw_opex_val = float(opex["value"]) if opex.get("value") is not None else None
+            fixed_opex_val = (
+                raw_opex_val - (annual_elec_cost or 0.0) - (annual_steam_cost or 0.0)
+                if raw_opex_val is not None and (annual_elec_cost or annual_steam_cost)
+                else raw_opex_val
             )
+            opex_basis = (
+                "Annual OPEX excluding electricity (5.5) and steam (5.6) as reported in the workbook."
+                if (annual_elec_cost or annual_steam_cost)
+                else "Annual OPEX as reported in the workbook."
+            )
+            phase3_defaults["tea"]["annual_fixed_opex"] = {
+                **phase3_record(
+                    "5.7c",
+                    fixed_opex_val,
+                    opex_unit,
+                    opex_basis,
+                    data_classification="engineering_assumption",
+                    base_year=base_year,
+                ),
+                "currency": "USD",
+            }
         if lifetime:
             phase3_defaults["tea"]["plant_lifetime_years"] = lifetime["value"]
-        phase3_defaults["tea"]["currency"] = "USD"
         if discount_rate is not None and terms is not None:
             phase3_defaults["tea"]["discount_rate_fraction"] = discount_rate / 100
         electricity_price = amount_from_item("5.5", r"Unit:\s*\$?\s*([\d.]+)\s*/\s*kWh")
@@ -1033,15 +1312,23 @@ def imported_workbook_snapshot(preview: dict[str, Any]) -> dict[str, Any]:
             "source_basis",
         )
         if electricity_price is not None:
-            phase3_defaults["energy"]["electricity_price"] = phase3_record(
-                "5.5", electricity_price, "USD/kWh", "Workbook annual electricity-cost reference."
-            )
+            phase3_defaults["energy"]["electricity_price"] = {
+                **phase3_record(
+                    "5.5",
+                    electricity_price,
+                    "USD/kWh",
+                    "Workbook annual electricity-cost reference.",
+                    data_classification="engineering_assumption",
+                ),
+                "currency": "USD",
+            }
         if electricity_specific is not None:
             phase3_defaults["energy"]["specific_electricity_kwh_per_tonne_captured"] = phase3_record(
                 "5.5",
                 electricity_specific,
                 "kWh/t CO2 captured",
                 "TEA electricity basis from workbook.",
+                data_classification="engineering_assumption",
             )
         thermal_price = amount_from_item("5.6", r"Unit:\s*\$?\s*([\d.]+)\s*/\s*GJ")
         thermal_specific = amount_from_item(
@@ -1050,28 +1337,38 @@ def imported_workbook_snapshot(preview: dict[str, Any]) -> dict[str, Any]:
             "source_basis",
         )
         if thermal_price is not None:
-            phase3_defaults["energy"]["heating_price"] = phase3_record(
-                "5.6", thermal_price, "USD/GJ", "Workbook annual thermal-cost reference."
-            )
+            phase3_defaults["energy"]["heating_price"] = {
+                **phase3_record(
+                    "5.6",
+                    thermal_price,
+                    "USD/GJ",
+                    "Workbook annual thermal-cost reference.",
+                    data_classification="engineering_assumption",
+                ),
+                "currency": "USD",
+            }
         if thermal_specific is not None:
             phase3_defaults["energy"]["specific_thermal_mj_per_tonne_captured"] = phase3_record(
                 "5.6",
                 thermal_specific,
                 "GJ/t CO2 captured",
                 "TEA thermal-cost basis from workbook.",
+                data_classification="engineering_assumption",
             )
         grid_factor = amount_from_item("5.10", r"([\d.]+)\s*kg CO2\s*/\s*kWh")
         if grid_factor is not None:
+            factor_field = fields_by_item["5.10"]
             phase3_defaults["energy"]["electricity_emission_factor"] = {
                 **phase3_record(
                     "5.10",
                     grid_factor,
                     "kg CO2/kWh",
                     "Workbook grid emission-factor reference.",
+                    data_classification="engineering_assumption",
                 ),
-                "geography": None,
-                "reference_year": None,
-                "source_title": None,
+                "geography": str(factor_field.get("source_basis") or "Industrial grid mix"),
+                "reference_year": base_year,
+                "source_title": str(factor_field.get("source_reference") or "Benchmark workbook 5.10"),
             }
         project_inputs["reference_values"] = {
             "workbook_lcoc_usd_per_tco2": item_measurement("5.12"),
@@ -1079,6 +1376,176 @@ def imported_workbook_snapshot(preview: dict[str, Any]) -> dict[str, Any]:
             "full_scale_steam_flow": item_measurement("7.6b"),
             "sensible_heat_cycle": item_measurement("7.2"),
         }
+
+    if preview.get("workbook_schema") == "master_engineering_database":
+        raw_by_sheet = {
+            _key(ws["sheet_name"]): ws.get("raw_rows", [])
+            for ws in preview["worksheets"]
+        }
+        def _kv_map(sheet_key: str) -> dict[str, dict[str, Any]]:
+            result: dict[str, dict[str, Any]] = {}
+            for row in raw_by_sheet.get(sheet_key, []):
+                name = str(row.get("parameter_name") or "").strip()
+                if name:
+                    result[name] = row
+            return result
+
+        plant_basis = _kv_map("01plantbasis")
+        plant_emissions = _kv_map("01plantemissions")
+        tea_summary = _kv_map("07teasummary")
+        lca_results = _kv_map("08lcaresults")
+        pilot_plant = _kv_map("10pilotplant")
+        assumptions_rows = raw_by_sheet.get("assumptionsregister", [])
+        utility_rows = raw_by_sheet.get("06utilities", [])
+        lca_factor_rows = raw_by_sheet.get("08lcafactors", [])
+        scenario_rows = raw_by_sheet.get("09scenarios", [])
+        project_inputs["master_database"] = {
+            "plant_basis": plant_basis,
+            "plant_emissions": plant_emissions,
+            "flue_gas_comp": raw_by_sheet.get("01fluegascomp", []),
+            "technologies": raw_by_sheet.get("02technologies", []),
+            "tech_screening": raw_by_sheet.get("02techscreening", []),
+            "materials": raw_by_sheet.get("03materialssolvents", []),
+            "material_ranking": raw_by_sheet.get("03materialranking", []),
+            "process_configs": raw_by_sheet.get("04processconfigs", []),
+            "mass_balance": _kv_map("04massbalance"),
+            "energy_balance": _kv_map("04energybalance"),
+            "equipment_design": raw_by_sheet.get("05equipmentdesign", []),
+            "utilities": utility_rows,
+            "capex_breakdown": raw_by_sheet.get("07capexbreakdown", []),
+            "opex_breakdown": raw_by_sheet.get("07opexbreakdown", []),
+            "tea_summary": tea_summary,
+            "lca_factors": lca_factor_rows,
+            "lca_results": lca_results,
+            "scenarios": scenario_rows,
+            "sensitivity_vars": raw_by_sheet.get("09sensitivityvars", []),
+            "optimizer_vars": raw_by_sheet.get("09optimizervars", []),
+            "optimizer_outcomes": raw_by_sheet.get("09optimizeroutcomes", []),
+            "pilot_plant": pilot_plant,
+            "pfd_nodes": raw_by_sheet.get("12pfdnodes", []),
+            "pfd_streams": raw_by_sheet.get("12pfdstreams", []),
+            "plant_3d_layout": raw_by_sheet.get("12plant3dlayout", []),
+            "assumptions": assumptions_rows,
+        }
+
+        op_hours_row = plant_basis.get("annual_operating_hours", {})
+        try:
+            op_hours_val = float(op_hours_row.get("value"))
+        except (TypeError, ValueError):
+            op_hours_val = 8000.0
+        phase3_defaults["energy"]["operating_hours_per_year"] = op_hours_val
+        phase3_defaults["tea"]["operating_hours_per_year"] = op_hours_val
+        phase3_defaults["tea"]["currency"] = "USD"
+        phase3_defaults["tea"]["base_year"] = "2026"
+        phase3_defaults["tea"]["plant_lifetime_years"] = 20
+        phase3_defaults["tea"]["discount_rate_fraction"] = 0.08
+        for asm in assumptions_rows:
+            if str(asm.get("Assumption_ID")) == "ASM-006":
+                try:
+                    phase3_defaults["tea"]["discount_rate_fraction"] = float(asm.get("Assumed_Value", 8)) / 100.0
+                except (TypeError, ValueError):
+                    pass
+                life_match = re.search(r"(\d+)\s*-?\s*year", str(asm.get("Description") or ""), re.IGNORECASE)
+                if life_match:
+                    phase3_defaults["tea"]["plant_lifetime_years"] = int(life_match.group(1))
+        capex_row = tea_summary.get("total_capex_installed", {})
+        if capex_row.get("value") is not None:
+            try:
+                capex_usd = float(capex_row["value"]) * (1_000_000.0 if str(capex_row.get("unit")).upper() == "MUSD" else 1.0)
+                phase3_defaults["tea"]["total_installed_capex"] = {
+                    "value": capex_usd,
+                    "unit": "USD",
+                    "currency": "USD",
+                    "base_year": phase3_defaults["tea"]["base_year"],
+                    "basis": "Total installed CAPEX from Master Engineering Database 07_TEA_Summary",
+                    "source": f"{preview['workbook_name']} / 07_TEA_Summary row {capex_row.get('row_number')}",
+                    "source_reference": f"{preview['workbook_name']} / 07_TEA_Summary row {capex_row.get('row_number')}",
+                    "data_classification": "engineering_assumption",
+                    "data_status": str(capex_row.get("data_status") or "CALCULATED_FROM_ASSUMPTIONS"),
+                }
+            except (TypeError, ValueError):
+                pass
+        fixed_opex_row = tea_summary.get("annual_fixed_opex", {})
+        if fixed_opex_row.get("value") is not None:
+            try:
+                fopex_usd = float(fixed_opex_row["value"]) * (1_000_000.0 if "MUSD" in str(fixed_opex_row.get("unit")).upper() else 1.0)
+                phase3_defaults["tea"]["annual_fixed_opex"] = {
+                    "value": fopex_usd,
+                    "unit": "USD/year",
+                    "currency": "USD",
+                    "base_year": phase3_defaults["tea"]["base_year"],
+                    "basis": "Annual fixed OPEX from Master Engineering Database 07_TEA_Summary",
+                    "source": f"{preview['workbook_name']} / 07_TEA_Summary row {fixed_opex_row.get('row_number')}",
+                    "source_reference": f"{preview['workbook_name']} / 07_TEA_Summary row {fixed_opex_row.get('row_number')}",
+                    "data_classification": "engineering_assumption",
+                    "data_status": str(fixed_opex_row.get("data_status") or "CALCULATED_FROM_ASSUMPTIONS"),
+                }
+            except (TypeError, ValueError):
+                pass
+        for utl in utility_rows:
+            uid = str(utl.get("utility_id") or "")
+            if uid == "UTL-ELEC" and utl.get("price") is not None:
+                price_unit = str(utl.get("price_unit") or "USD/MWh")
+                price_val = float(utl["price"])
+                if price_unit.upper() == "USD/MWH":
+                    price_val = price_val / 1000.0
+                    price_unit = "USD/kWh"
+                phase3_defaults["energy"]["electricity_price"] = {
+                    "value": price_val,
+                    "unit": price_unit,
+                    "currency": "USD",
+                    "source": f"{preview['workbook_name']} / 06_Utilities row {utl.get('row_number')}",
+                    "source_reference": f"{preview['workbook_name']} / 06_Utilities row {utl.get('row_number')}",
+                    "data_classification": "engineering_assumption",
+                }
+            elif uid == "UTL-STM-LP" and utl.get("price") is not None:
+                price_usd_t = float(utl["price"])
+                latent_kj_kg = float(utl.get("latent_heat_kj_kg") or 2148.0)
+                gj_per_t = latent_kj_kg / 1000.0
+                phase3_defaults["energy"]["heating_price"] = {
+                    "value": round(price_usd_t / gj_per_t, 4),
+                    "unit": "USD/GJ",
+                    "currency": "USD",
+                    "source": f"{preview['workbook_name']} / 06_Utilities row {utl.get('row_number')}",
+                    "source_reference": f"{preview['workbook_name']} / 06_Utilities row {utl.get('row_number')}",
+                    "data_classification": "engineering_assumption",
+                }
+        for ef in lca_factor_rows:
+            if str(ef.get("record_id")) == "EF-001" and ef.get("ef_value") is not None:
+                val = float(ef["ef_value"])
+                unit = str(ef.get("unit") or "kg CO2/kWh")
+                if "tco2e/mwh" in unit.casefold() or "tco2/mwh" in unit.casefold():
+                    unit = "kg CO2/kWh"
+                phase3_defaults["energy"]["electricity_emission_factor"] = {
+                    "value": val,
+                    "unit": unit,
+                    "source": f"{preview['workbook_name']} / 08_LCA_Factors row {ef.get('row_number')}",
+                    "source_reference": f"{preview['workbook_name']} / 08_LCA_Factors row {ef.get('row_number')}",
+                    "geography": str(ef.get("geography") or "Industrial Grid Mix"),
+                    "reference_year": "2026",
+                    "source_title": f"{preview['workbook_name']} / 08_LCA_Factors",
+                    "data_classification": "engineering_assumption",
+                }
+        base_scen = next((s for s in scenario_rows if str(s.get("scenario_id")) == "SCEN_BASE"), scenario_rows[0] if scenario_rows else None)
+        if isinstance(base_scen, dict):
+            if base_scen.get("capture_rate_pct") is not None:
+                phase3_defaults["carbon"]["capture_fraction"] = float(base_scen["capture_rate_pct"]) / 100.0
+            if base_scen.get("spec_elec_kwh_t") is not None:
+                phase3_defaults["energy"]["specific_electricity_kwh_per_tonne_captured"] = {
+                    "value": float(base_scen["spec_elec_kwh_t"]),
+                    "unit": "kWh/t CO2 captured",
+                    "source": f"{preview['workbook_name']} / 09_Scenarios row {base_scen.get('row_number')}",
+                    "source_reference": f"{preview['workbook_name']} / 09_Scenarios row {base_scen.get('row_number')}",
+                    "data_classification": "engineering_assumption",
+                }
+            if base_scen.get("spec_regen_duty_gj_t") is not None:
+                phase3_defaults["energy"]["specific_thermal_mj_per_tonne_captured"] = {
+                    "value": float(base_scen["spec_regen_duty_gj_t"]),
+                    "unit": "GJ/t CO2 captured",
+                    "source": f"{preview['workbook_name']} / 09_Scenarios row {base_scen.get('row_number')}",
+                    "source_reference": f"{preview['workbook_name']} / 09_Scenarios row {base_scen.get('row_number')}",
+                    "data_classification": "engineering_assumption",
+                }
 
     return {
         "workbook_name": preview["workbook_name"],

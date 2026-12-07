@@ -201,11 +201,19 @@ def _workflow_project_status(
     if scenario_id is not None:
         model_query = model_query.where(EngineeringModelRun.scenario_id == scenario_id)
     model_runs = list(session.scalars(model_query.order_by(EngineeringModelRun.created_at.desc()).limit(3)))
-    usable_models = [item for item in model_runs if item.status in {"ready", "preliminary"} and not item.is_stale]
+    usable_models = [item for item in model_runs if item.status in {"ready", "preliminary", "out_of_domain"} and not item.is_stale]
+    has_out_of_domain = any(item.status == "out_of_domain" for item in usable_models)
+    has_preliminary = any(item.status == "preliminary" for item in usable_models)
+    model_warnings = (
+        ["Latest model run was computed outside its calibrated regression domain; treat outputs as screening guidance."]
+        if has_out_of_domain
+        else []
+    )
     stages.append(_workflow_stage(
         "engineering_simulation",
-        "completed_with_warnings" if usable_models and any(item.status == "preliminary" for item in usable_models) else ("completed" if usable_models else "pending"),
+        "completed_with_warnings" if usable_models and (has_preliminary or has_out_of_domain) else ("completed" if usable_models else "pending"),
         [str(item.id) for item in usable_models],
+        warnings=model_warnings,
         blocking_reasons=[] if usable_models else ["No current supported engineering model run exists."],
     ))
 
@@ -271,15 +279,32 @@ def _workflow_project_status(
     stages.append(latest_stage(MP3TEARun, "investment_tea"))
     stages.append(latest_stage(MP3CarbonRun, "carbon_impact"))
 
+    comparable_scenarios = sorted({
+        str(sid)
+        for sid in session.scalars(
+            select(EngineeringModelRun.scenario_id).where(
+                EngineeringModelRun.project_id == project_id,
+                EngineeringModelRun.owner_id == owner_id,
+                EngineeringModelRun.is_stale.is_(False),
+                EngineeringModelRun.status.in_(["ready", "preliminary", "out_of_domain"]),
+            )
+        )
+        if sid is not None
+    })
     stages.append(_workflow_stage(
         "scenario_comparison",
-        "pending",
-        blocking_reasons=["Scenario comparison requires at least two current comparable run sets."],
+        "completed" if len(comparable_scenarios) >= 2 else "pending",
+        comparable_scenarios,
+        warnings=[] if len(comparable_scenarios) >= 2 else ["Scenario comparison requires at least two current comparable run sets."],
+        blocking_reasons=[],
     ))
+
+    report_ready = bool(usable_models and synthesis is not None and synthesis_status != "blocked")
     stages.append(_workflow_stage(
         "engineering_reports",
-        "pending",
-        blocking_reasons=["Report completeness depends on persisted current runs and approved evidence."],
+        "completed_with_warnings" if report_ready and has_preliminary else ("completed" if report_ready else "pending"),
+        [str(scenario_id)] if report_ready and scenario_id else [],
+        blocking_reasons=[] if report_ready else ["Report completeness depends on persisted current runs and process synthesis."],
     ))
 
     all_blockers = [
@@ -298,6 +323,7 @@ def _workflow_project_status(
         overall = "blocked"
     elif all(
         stage["status"] in {"completed", "completed_with_warnings"}
+        or (stage["name"] == "scenario_comparison" and stage["status"] == "pending" and not stage["blocking_reasons"])
         for stage in stages
     ):
         overall = "completed"
@@ -354,18 +380,24 @@ def run_pilot_assessment(
     missing: list[str] = []
     if model_run is None:
         missing.append("No current engineering model run exists.")
-    elif model_run.status not in {"ready", "preliminary"}:
+    elif model_run.status not in {"ready", "preliminary", "out_of_domain"}:
         missing.extend(model_run.missing_inputs or ["Engineering model is not suitable for pilot scaling."])
     captured_tonne_h = None
     if model_run is not None:
-        captured_tonne_h = next(
-            (
-                float(value)
-                for key, value in (model_run.output_values or {}).items()
-                if "captured_co2_tonne_h" in key.lower()
-            ),
-            None,
-        )
+        outputs = model_run.output_values or {}
+        for key in ("captured_co2_tonne_h", "co2_captured_tonne_per_hour", "co2_captured_tonne_h"):
+            if outputs.get(key) is not None:
+                captured_tonne_h = float(outputs[key])
+                break
+        if captured_tonne_h is None:
+            for key, value in outputs.items():
+                if "captured_co2_tonne_h" in key.lower() or "captured_tonne_per_hour" in key.lower():
+                    captured_tonne_h = float(value)
+                    break
+        if captured_tonne_h is None and outputs.get("captured_co2_mass_flow_kg_s") is not None:
+            captured_tonne_h = float(outputs["captured_co2_mass_flow_kg_s"]) * 3.6
+        if captured_tonne_h is None and outputs.get("co2_captured_molar_flow_kmol_s") is not None:
+            captured_tonne_h = float(outputs["co2_captured_molar_flow_kmol_s"]) * 44.0095 * 3.6
     if captured_tonne_h is None:
         missing.append("captured_co2_tonne_h")
 
@@ -510,31 +542,33 @@ def run_project_workflow(
     session: Session = Depends(get_session),
     user: User = Depends(get_current_user),
 ) -> dict[str, Any]:
-    _owned_project(session, project_id, user.id)
-    scenario = None
-    if scenario_id is not None:
-        scenario = _owned_scenario(session, project_id, scenario_id, user.id)
-    basis = build_project_engineering_basis(session, project_id, user.id)
-    stages, warnings, blockers, overall = _workflow_project_status(
-        session, project_id, user.id, scenario_id
-    )
+    from backend.app.services.workflow_orchestrator import execute_full_project_workflow
 
-    if scenario is not None:
-        synthesis = synthesize_project_process(session, project_id, user.id, scenario)
-        stages, warnings, blockers, overall = _workflow_project_status(
-            session, project_id, user.id, scenario_id
-        )
-        if synthesis.status == "blocked":
-            blockers = list(dict.fromkeys([
-                *blockers,
-                *[f"process_synthesis: {item}" for item in synthesis.missing_inputs],
-            ]))
-            overall = "blocked"
+    _owned_project(session, project_id, user.id)
+    if scenario_id is not None:
+        _owned_scenario(session, project_id, scenario_id, user.id)
+
+    execution = execute_full_project_workflow(
+        session=session,
+        project_id=project_id,
+        owner_id=user.id,
+        user=user,
+        scenario_id=scenario_id,
+    )
+    basis = build_project_engineering_basis(session, project_id, user.id)
+    effective_scenario_id = scenario_id or (
+        UUID(execution["scenarios_executed"][0]["scenario_id"])
+        if execution.get("scenarios_executed")
+        else None
+    )
+    stages, warnings, blockers, overall = _workflow_project_status(
+        session, project_id, user.id, effective_scenario_id
+    )
 
     workflow = CCUSWorkflowRun(
         project_id=project_id,
         owner_id=user.id,
-        scenario_id=scenario_id,
+        scenario_id=effective_scenario_id,
         engineering_basis_version=basis["revision"],
         basis_revision=basis["revision"],
         status=overall,
@@ -557,6 +591,7 @@ def run_project_workflow(
         "stages": workflow.stages,
         "warnings": workflow.warnings,
         "blocking_reasons": workflow.blocking_reasons,
+        "scenarios_executed": execution.get("scenarios_executed", []),
         "started_at": workflow.started_at.isoformat(),
         "completed_at": workflow.completed_at.isoformat() if workflow.completed_at else None,
     }
