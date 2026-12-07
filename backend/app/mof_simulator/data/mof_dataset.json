@@ -1,0 +1,179 @@
+{
+  "dataset_info": {
+    "description": "Initial curated CO2 adsorption dataset for 3 well-characterized MOFs with traceable literature provenance.",
+    "dataset_status": "simulation_ready_with_illustrative_assumptions",
+    "validation_status": "CONDITIONAL PASS — Mathematically validated under implemented assumptions",
+    "validation_disclaimer": "Educational engineering prototype — NOT experimentally validated or industrially certified. Mathematical mass balance and cycle logic are validated; isotherm curves use representative_anchor points and pellet/kinetic parameters use illustrative_assumption values.",
+    "equilibrium_model": "Single-Site Langmuir (all 3 MOFs)",
+    "policy": "Experimental values are strictly separated from fitted parameters and illustrative engineering assumptions. Unavailable kinetic or bed-level parameters are marked as missing or illustrative_assumption."
+  },
+  "mofs": [
+    {
+      "id": "mg_mof_74",
+      "name": "Mg-MOF-74 (CPO-27-Mg)",
+      "chemical_formula": "Mg2(dobdc) [dobdc = 2,5-dioxido-1,4-benzenedicarboxylate]",
+      "data_type": "experimental",
+      "source_doi": "10.1016/j.jcis.2010.09.065",
+      "source_citation": "Bao, Z., Yu, L., Ren, Q., Lu, X., & Deng, S. (2011). Adsorption of CO2 and CH4 on a magnesium-based metal organic framework. J. Colloid Interface Sci., 353(2), 549-556.",
+      "reference_details": {
+        "title": "Adsorption of CO2 and CH4 on a magnesium-based metal organic framework",
+        "authors": "Zongbi Bao, Liang Yu, Qilong Ren, Xiuyang Lu, Shuguang Deng",
+        "year": 2011,
+        "journal": "Journal of Colloid and Interface Science, 353(2), 549-556",
+        "doi_url": "https://doi.org/10.1016/j.jcis.2010.09.065",
+        "database": "Peer-reviewed literature (DOI-indexed)",
+        "parameters_obtained": "298.15 K CO2 uptake endpoint at 1 bar (8.61 mmol/g), BET surface area (1174 m2/g), median pore width (10.2 A), initial Qst (73.0 kJ/mol), crystal Dc/rc2 (8.11e-3 s-1).",
+        "assumed_or_unavailable": "Intermediate isotherm points (representative_anchor; Single-Site Langmuir retained with higher RMSE ~0.30 mmol/g due to open Mg2+ sites until full raw table is imported), pore volume (0.55 cm3/g fallback), pellet k_LDF, pellet density, heat capacity, and thermal limits."
+      },
+      "measurement_temperature_K": 298.15,
+      "pressure_range_bar": [0.0, 1.0],
+      "structural_properties": {
+        "bet_surface_area_m2_g": {"value": 1174.0, "status": "experimental", "note": "Reported in Bao et al. (2011)"},
+        "pore_volume_cm3_g": {"value": null, "status": "missing", "fallback_illustrative": 0.55, "note": "Not extracted from primary summary; illustrative fallback 0.55 cm3/g"},
+        "pore_size_angstrom": {"value": 10.2, "status": "experimental", "note": "Median pore width reported in Bao et al. (2011)"}
+      },
+      "reported_metrics": {
+        "uptake_1bar_mmol_g": 8.61,
+        "qst_initial_kj_mol": 73.0,
+        "crystal_diffusion_dc_rc2_s_inv": 0.00811
+      },
+      "experimental_isotherm_298K": {
+        "classification": "representative_anchor",
+        "note": "Endpoint 8.61 mmol/g at 1.0 bar is verified from Bao et al. (2011); intermediate points are representative_anchor values pending figure digitization.",
+        "pressure_unit": "bar",
+        "uptake_unit": "mmol/g",
+        "points": [
+          {"p_bar": 0.00, "q_mmol_g": 0.00},
+          {"p_bar": 0.05, "q_mmol_g": 4.85},
+          {"p_bar": 0.15, "q_mmol_g": 6.15},
+          {"p_bar": 0.30, "q_mmol_g": 7.10},
+          {"p_bar": 0.50, "q_mmol_g": 7.75},
+          {"p_bar": 0.75, "q_mmol_g": 8.25},
+          {"p_bar": 1.00, "q_mmol_g": 8.61}
+        ]
+      },
+      "engineering_assumptions": {
+        "status": "illustrative_assumption",
+        "warning": "Illustrative kinetic/pellet parameters (k_LDF, density, Cp, regen limits) — Replace with experimental pellet data. Mg-MOF-74 Note: Qst = 73 kJ/mol is initial zero-coverage heat of adsorption assumed constant with loading; regeneration & residual loading predictions are model-based, not experimentally validated.",
+        "k_ldf_s_inv": 0.045,
+        "delta_h_ads_kj_mol": 73.0,
+        "delta_h_ads_status": "verified_experimental_initial_qst_assumed_constant",
+        "max_regeneration_temp_K": 473.15,
+        "recommended_regen_temp_K": 423.15,
+        "pellet_density_kg_m3": 900.0,
+        "heat_capacity_j_kg_k": 950.0
+      }
+    },
+    {
+      "id": "calf_20",
+      "name": "CALF-20",
+      "chemical_formula": "Zn2(ox)(trz)2 [ox = oxalate, trz = 1,2,4-triazolate]",
+      "data_type": "experimental",
+      "source_doi": "10.1126/science.abi7281",
+      "source_citation": "Lin, J.-B. et al. (2021). A scalable metal-organic framework as a durable physisorbent for carbon dioxide capture. Science, 374(6574), 1464-1469.",
+      "reference_details": {
+        "title": "A scalable metal-organic framework as a durable physisorbent for carbon dioxide capture",
+        "authors": "Jian-Bin Lin et al.",
+        "year": 2021,
+        "journal": "Science, 374(6574), 1464-1469",
+        "doi_url": "https://doi.org/10.1126/science.abi7281",
+        "database": "Peer-reviewed literature (DOI-indexed)",
+        "parameters_obtained": "298.15 K CO2 uptake at 0.15 bar (~2.6 mmol/g), Qst (~39-40 kJ/mol), BET surface area (540 m2/g midpoint of 530-551), pore volume (0.44 cm3/g midpoint of 0.43-0.46).",
+        "assumed_or_unavailable": "Intermediate isotherm points (representative_anchor), pore size (3.8 A fallback), k_LDF, pellet density, heat capacity, and thermal regeneration limits (illustrative assumptions)."
+      },
+      "measurement_temperature_K": 298.15,
+      "pressure_range_bar": [0.0, 1.0],
+      "structural_properties": {
+        "bet_surface_area_m2_g": {"value": 540.0, "status": "experimental", "note": "Reported range 530-551 m2/g in Lin et al. (2021) / follow-up characterization"},
+        "pore_volume_cm3_g": {"value": 0.44, "status": "experimental", "note": "Reported range 0.43-0.46 cm3/g"},
+        "pore_size_angstrom": {"value": null, "status": "missing", "fallback_illustrative": 3.8, "note": "Ultramicroporous; illustrative effective aperture 3.8 A"}
+      },
+      "reported_metrics": {
+        "uptake_0_15bar_mmol_g": 2.6,
+        "uptake_1bar_mmol_g_anchor": 4.25,
+        "qst_kj_mol": 39.0
+      },
+      "experimental_isotherm_298K": {
+        "classification": "representative_anchor",
+        "note": "0.15 bar (~2.6 mmol/g) verified from Lin et al. (2021); remaining points are representative_anchor values pending full table extraction.",
+        "pressure_unit": "bar",
+        "uptake_unit": "mmol/g",
+        "points": [
+          {"p_bar": 0.00, "q_mmol_g": 0.00},
+          {"p_bar": 0.05, "q_mmol_g": 1.35},
+          {"p_bar": 0.15, "q_mmol_g": 2.60},
+          {"p_bar": 0.30, "q_mmol_g": 3.30},
+          {"p_bar": 0.50, "q_mmol_g": 3.75},
+          {"p_bar": 0.75, "q_mmol_g": 4.05},
+          {"p_bar": 1.00, "q_mmol_g": 4.25}
+        ]
+      },
+      "engineering_assumptions": {
+        "status": "illustrative_assumption",
+        "warning": "Illustrative kinetic/pellet parameters (k_LDF, density, Cp, regen limits) — Replace with experimental pellet data. Mg-MOF-74 Note: Qst = 73 kJ/mol is initial zero-coverage heat of adsorption assumed constant with loading; regeneration & residual loading predictions are model-based, not experimentally validated.",
+        "k_ldf_s_inv": 0.060,
+        "delta_h_ads_kj_mol": 39.0,
+        "delta_h_ads_status": "verified_experimental_from_lin_2021",
+        "max_regeneration_temp_K": 453.15,
+        "recommended_regen_temp_K": 393.15,
+        "pellet_density_kg_m3": 1050.0,
+        "heat_capacity_j_kg_k": 900.0
+      }
+    },
+    {
+      "id": "uio_66",
+      "name": "UiO-66",
+      "chemical_formula": "Zr6O4(OH)4(bdc)6 [bdc = 1,4-benzenedicarboxylate]",
+      "data_type": "representative_anchor",
+      "source_doi": "10.1021/ja800579s",
+      "source_citation": "Cavka, J. H. et al. (2008). A New Zirconium Inorganic Building Brick Forming Metal Organic Frameworks with Exceptional Stability. J. Am. Chem. Soc., 130, 13850-13851 (structural discovery only; CO2 points are representative_anchor).",
+      "reference_details": {
+        "title": "A New Zirconium Inorganic Building Brick Forming Metal Organic Frameworks with Exceptional Stability (Structural Discovery Only)",
+        "authors": "J. H. Cavka et al.",
+        "year": 2008,
+        "journal": "Journal of the American Chemical Society, 130, 13850-13851",
+        "doi_url": "https://doi.org/10.1021/ja800579s",
+        "database": "Peer-reviewed literature (structural identity only)",
+        "parameters_obtained": "Framework chemical identity only (Cavka et al., 2008). BET (1100 m2/g) and pore volume (0.30 cm3/g) are typical pristine UiO-66 literature midpoints.",
+        "assumed_or_unavailable": "298 K CO2 isotherm points are representative_anchor values (no verbatim raw table retrieved); pore size (6.0 A fallback), k_LDF, delta_H_ads, pellet density, heat capacity, and thermal limits are illustrative assumptions."
+      },
+      "measurement_temperature_K": 298.15,
+      "pressure_range_bar": [0.0, 1.0],
+      "structural_properties": {
+        "bet_surface_area_m2_g": {"value": 1100.0, "status": "literature_range", "note": "Typical pristine range 1000-1200 m2/g"},
+        "pore_volume_cm3_g": {"value": 0.30, "status": "literature_range", "note": "Typical range 0.24-0.35 cm3/g"},
+        "pore_size_angstrom": {"value": null, "status": "missing", "fallback_illustrative": 6.0, "note": "Tetrahedral/octahedral cages ~6-11 A; illustrative 6.0 A"}
+      },
+      "reported_metrics": {
+        "uptake_0_15bar_mmol_g": 0.50,
+        "uptake_1bar_mmol_g": 2.05
+      },
+      "experimental_isotherm_298K": {
+        "classification": "representative_anchor",
+        "note": "Representative anchor points for pristine UiO-66 at 298 K (~0.5 mmol/g at 0.15 bar, ~2.05 mmol/g at 1.0 bar); not verbatim raw measurements from Cavka et al. (2008).",
+        "pressure_unit": "bar",
+        "uptake_unit": "mmol/g",
+        "points": [
+          {"p_bar": 0.00, "q_mmol_g": 0.00},
+          {"p_bar": 0.05, "q_mmol_g": 0.19},
+          {"p_bar": 0.15, "q_mmol_g": 0.50},
+          {"p_bar": 0.30, "q_mmol_g": 0.88},
+          {"p_bar": 0.50, "q_mmol_g": 1.29},
+          {"p_bar": 0.75, "q_mmol_g": 1.69},
+          {"p_bar": 1.00, "q_mmol_g": 2.05}
+        ]
+      },
+      "engineering_assumptions": {
+        "status": "illustrative_assumption",
+        "warning": "Illustrative kinetic/pellet parameters (k_LDF, density, Cp, regen limits) — Replace with experimental pellet data. Mg-MOF-74 Note: Qst = 73 kJ/mol is initial zero-coverage heat of adsorption assumed constant with loading; regeneration & residual loading predictions are model-based, not experimentally validated.",
+        "k_ldf_s_inv": 0.055,
+        "delta_h_ads_kj_mol": 28.0,
+        "delta_h_ads_status": "illustrative_assumption",
+        "max_regeneration_temp_K": 523.15,
+        "recommended_regen_temp_K": 383.15,
+        "pellet_density_kg_m3": 980.0,
+        "heat_capacity_j_kg_k": 880.0
+      }
+    }
+  ]
+}

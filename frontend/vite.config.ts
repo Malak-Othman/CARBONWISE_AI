@@ -20,6 +20,11 @@ export default defineConfig(({ mode }) => {
       port: 5175,
       strictPort: true,
       proxy: {
+        "/api/mof-simulator/ws": {
+          target: localApiTarget,
+          changeOrigin: false,
+          ws: true,
+        },
         "/api": {
           target: localApiTarget,
           changeOrigin: false,

@@ -1,4 +1,6 @@
 import {
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useState,
@@ -41,7 +43,6 @@ import ProcessDesigner from "./ProcessDesigner";
 import MasterPrompt3Studio from "./MasterPrompt3Studio";
 import ReportsCenter from "./ReportsCenter";
 import ScenarioComparison from "./ScenarioComparison";
-import ScientificWorkspace from "./ScientificWorkspace";
 import ScientificFoundation from "./ScientificFoundation";
 import Phase3Workspace from "./Phase3Workspace";
 import PilotPlantWorkspace from "./PilotPlantWorkspace";
@@ -52,6 +53,8 @@ import {
   TechnologyDiscoveryPage,
   EquipmentExplorerPage,
 } from "./EngineeringWorkspacePages";
+
+const MofPlant3DWorkspace = lazy(() => import("./mofPlant3d/MofPlant3DWorkspace"));
 
 type PageId =
   | "overview"
@@ -1363,58 +1366,70 @@ function App() {
           </div>
         </header>
 
-        <main className="page-content">
-          <div className="page-heading">
-            <div>
-              <div className="eyebrow">
-                <span className="eyebrow__line" />
-                CARBON CAPTURE INTELLIGENCE
+        <main
+          className={
+            activePage === "visualization"
+              ? "page-content page-content--mof-plant3d"
+              : "page-content"
+          }
+        >
+          {activePage !== "visualization" && (
+            <div className="page-heading">
+              <div>
+                <div className="eyebrow">
+                  <span className="eyebrow__line" />
+                  CARBON CAPTURE INTELLIGENCE
+                </div>
+                <h1>{activeProject?.name ?? currentPage.label}</h1>
+                <p>
+                  {activeProject
+                      ? "Private project workspace. CSV and XLSX files are managed in Dataset Explorer."
+                    : descriptions[activePage]}
+                </p>
               </div>
-              <h1>{activeProject?.name ?? currentPage.label}</h1>
-              <p>
-                {activeProject
-                    ? "Private project workspace. CSV and XLSX files are managed in Dataset Explorer."
-                  : descriptions[activePage]}
-              </p>
+              <div className="page-heading__meta">
+                <span className="preview-badge">
+                  {demoMode
+                    ? "PRESENTATION DEMO"
+                    : activePage === "dataset"
+                    ? "DATASET API"
+                    : activePage === "materials"
+                      ? "MATERIAL API"
+                      : activePage === "process"
+                        ? "PROCESS API"
+                        : activePage === "foundation"
+                          ? "SCIENTIFIC API"
+                      : "PROJECT API"}
+                </span>
+                <button
+                  className="demo-mode-toggle"
+                  type="button"
+                  aria-pressed={demoMode}
+                  onClick={() => {
+                    if (demoMode && !user) {
+                      setDemoSession(false);
+                      setAuthError(null);
+                      return;
+                    }
+                    setDemoMode((current) => !current);
+                  }}
+                >
+                  {demoMode ? (user ? "Open engineering workspace" : "Sign in for engineering workspace") : "Return to demo view"}
+                </button>
+              </div>
             </div>
-            <div className="page-heading__meta">
-              <span className="preview-badge">
-                {demoMode
-                  ? "PRESENTATION DEMO"
-                  : activePage === "dataset"
-                  ? "DATASET API"
-                  : activePage === "materials"
-                    ? "MATERIAL API"
-                    : activePage === "process"
-                      ? "PROCESS API"
-                      : activePage === "foundation"
-                        ? "SCIENTIFIC API"
-                    : "PROJECT API"}
-              </span>
-              <button
-                className="demo-mode-toggle"
-                type="button"
-                aria-pressed={demoMode}
-                onClick={() => {
-                  if (demoMode && !user) {
-                    setDemoSession(false);
-                    setAuthError(null);
-                    return;
-                  }
-                  setDemoMode((current) => !current);
-                }}
-              >
-                {demoMode ? (user ? "Open engineering workspace" : "Sign in for engineering workspace") : "Return to demo view"}
-              </button>
-            </div>
-          </div>
+          )}
           {projectError && (
             <div className="project-error" role="alert">
                 <strong>Project request failed.</strong> {projectError}
             </div>
           )}
 
-          {demoMode ? (
+          {activePage === "visualization" ? (
+            <Suspense fallback={<div className="process-empty-inline">Loading MOF 3D Plant Simulator…</div>}>
+              <MofPlant3DWorkspace />
+            </Suspense>
+          ) : demoMode ? (
             <PresentationDemo
               page={activePage as PresentationPage}
               onNavigate={(page) => navigateTo(page as PageId)}
@@ -1526,16 +1541,6 @@ function App() {
                               }
                               onSelectActiveScenario={selectActiveScenario}
                     />
-          ) : activePage === "visualization" ? (
-            <ScientificWorkspace
-              projects={projects}
-              selectedProjectId={master3ProjectId}
-              onSelectProject={setMaster3ProjectId}
-              activeScenarioId={
-                master3ProjectId ? activeScenarioByProject[master3ProjectId] ?? null : null
-              }
-              onSelectActiveScenario={selectActiveScenario}
-            />
           ) : activePage === "overview" ? (
             <EngineeringCommandCenter
               projects={projects}

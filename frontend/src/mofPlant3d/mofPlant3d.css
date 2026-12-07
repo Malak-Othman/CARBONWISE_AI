@@ -1,0 +1,750 @@
+/* Scoped styles for the integrated MOF 3D CO2 Capture Simulator inside CARBONWISE Plant 3D */
+
+.page-content.page-content--mof-plant3d {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 12px 24px 10px;
+}
+
+.page-content.page-content--mof-plant3d .page-footer {
+  flex: 0 0 auto;
+  padding: 8px 2px 0;
+  margin-top: 6px;
+}
+
+.mof-plant3d-root,
+.mof-plant3d-root[data-theme="dark"] {
+  --mof-bg-main: #090e1a;
+  --mof-bg-nav: #0d1424;
+  --mof-bg-panel: #111827;
+  --mof-bg-card: #1e293b;
+  --mof-bg-input: #090e1a;
+  --mof-bg-overlay: rgba(17, 24, 39, 0.90);
+  --mof-border: #334155;
+  --mof-text-main: #f1f5f9;
+  --mof-text-muted: #94a3b8;
+  --mof-accent: #2dd4bf;
+  --mof-accent-strong: #06b6d4;
+  --mof-btn-hover: #26354d;
+  --mof-shadow: 0 12px 28px rgba(0, 0, 0, 0.45);
+  --mof-green: #22c55e;
+  --mof-red: #ef4444;
+  --mof-amber: #f59e0b;
+  --mof-cyan: #06b6d4;
+  --mof-eq-bg: #0b1120;
+  --mof-eq-text: #e0f2fe;
+}
+
+.mof-plant3d-root[data-theme="light"] {
+  --mof-bg-main: #f8fafc;
+  --mof-bg-nav: #eef2f6;
+  --mof-bg-panel: #ffffff;
+  --mof-bg-card: #ffffff;
+  --mof-bg-input: #f8fafc;
+  --mof-bg-overlay: rgba(255, 255, 255, 0.94);
+  --mof-border: #cbd5e1;
+  --mof-text-main: #0f172a;
+  --mof-text-muted: #475569;
+  --mof-accent: #0d9488;
+  --mof-accent-strong: #0284c7;
+  --mof-btn-hover: #e2e8f0;
+  --mof-shadow: 0 8px 22px rgba(15, 23, 42, 0.08);
+  --mof-green: #16a34a;
+  --mof-red: #dc2626;
+  --mof-amber: #d97706;
+  --mof-cyan: #0891b2;
+  --mof-eq-bg: #f1f5f9;
+  --mof-eq-text: #0f172a;
+}
+
+.mof-plant3d-root {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0%;
+  width: 100%;
+  height: auto;
+  min-height: 0;
+  background: var(--mof-bg-main);
+  color: var(--mof-text-main);
+  border: 1px solid var(--mof-border);
+  border-radius: 14px;
+  overflow: hidden;
+  box-shadow: var(--mof-shadow);
+  transition: background-color 0.2s ease, color 0.2s ease;
+  font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+
+.mof-plant3d-root * {
+  box-sizing: border-box;
+}
+
+.mof-plant3d-root h1,
+.mof-plant3d-root h2,
+.mof-plant3d-root h3,
+.mof-plant3d-root .section-box h2,
+.mof-plant3d-root .kpi-card h3 {
+  font-family: "Playfair Display", Georgia, serif;
+  color: var(--mof-text-main);
+  margin: 0;
+}
+
+/* Top Control Bar */
+.mof-plant3d-root .mof-topbar {
+  background: var(--mof-bg-panel);
+  border-bottom: 1px solid var(--mof-border);
+  padding: 5px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
+.mof-plant3d-root .brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.mof-plant3d-root .brand h2 {
+  font-size: 1rem;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+.mof-plant3d-root .pill {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--mof-accent);
+  background: rgba(20, 184, 166, 0.13);
+  border: 1px solid rgba(20, 184, 166, 0.3);
+  padding: 2px 9px;
+  border-radius: 999px;
+}
+
+.mof-plant3d-root .controls-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.mof-plant3d-root button {
+  background: var(--mof-bg-card);
+  color: var(--mof-text-main);
+  border: 1px solid var(--mof-border);
+  padding: 4px 10px;
+  border-radius: 6px;
+  font-size: 0.77rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.mof-plant3d-root button:hover {
+  border-color: var(--mof-accent);
+  background: var(--mof-btn-hover);
+}
+
+.mof-plant3d-root button.primary {
+  background: var(--mof-accent-strong);
+  border-color: var(--mof-accent-strong);
+  color: #ffffff;
+}
+
+.mof-plant3d-root button.primary:hover {
+  filter: brightness(0.92);
+}
+
+.mof-plant3d-root button.warn {
+  background: #d97706;
+  border-color: #f59e0b;
+  color: #ffffff;
+}
+
+.mof-plant3d-root button.danger {
+  background: #dc2626;
+  border-color: #ef4444;
+  color: #ffffff;
+}
+
+.mof-plant3d-root select,
+.mof-plant3d-root input[type="number"],
+.mof-plant3d-root input[type="text"] {
+  background: var(--mof-bg-input);
+  color: var(--mof-text-main);
+  border: 1px solid var(--mof-border);
+  padding: 6px 9px;
+  border-radius: 6px;
+  font-size: 0.82rem;
+}
+
+/* Horizontal Navigation Bar */
+.mof-plant3d-root .topnav {
+  background: var(--mof-bg-nav);
+  border-bottom: 1px solid var(--mof-border);
+  padding: 4px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
+.mof-plant3d-root .nav-tabs {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.mof-plant3d-root .nav-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 6px;
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--mof-text-muted);
+  font-size: 0.78rem;
+  white-space: nowrap;
+}
+
+.mof-plant3d-root .nav-btn:hover {
+  background: var(--mof-btn-hover);
+  color: var(--mof-text-main);
+}
+
+.mof-plant3d-root .nav-btn.active {
+  background: rgba(20, 184, 166, 0.15);
+  border-color: var(--mof-accent);
+  color: var(--mof-text-main);
+}
+
+.mof-plant3d-root .nav-user {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.78rem;
+  color: var(--mof-text-muted);
+}
+
+/* Warning Banner */
+.mof-plant3d-root .warning-banner {
+  background: rgba(245, 158, 11, 0.14);
+  border-bottom: 1px solid rgba(245, 158, 11, 0.45);
+  color: var(--mof-amber);
+  padding: 6px 16px;
+  font-size: 0.78rem;
+}
+
+/* Main Content Area */
+.mof-plant3d-root .content {
+  flex: 1 1 auto;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.mof-plant3d-root .view-pane {
+  display: none;
+  flex: 1 1 auto;
+  position: relative;
+  min-height: 0;
+  height: 100%;
+}
+
+.mof-plant3d-root .view-pane.active {
+  display: flex;
+  flex-direction: column;
+}
+
+.mof-plant3d-root .view-pane--3d {
+  overflow: hidden;
+}
+
+.mof-plant3d-root .view-pane--scroll {
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.mof-plant3d-root .canvas-wrap {
+  flex: 1 1 auto;
+  position: relative;
+  height: 100%;
+  min-height: 0;
+  width: 100%;
+  overflow: hidden;
+}
+
+.mof-plant3d-root .overlay-box {
+  position: absolute;
+  background: var(--mof-bg-overlay);
+  backdrop-filter: blur(8px);
+  border: 1px solid var(--mof-border);
+  border-radius: 8px;
+  padding: 7px 10px;
+  font-size: 0.74rem;
+  color: var(--mof-text-main);
+  box-shadow: var(--mof-shadow);
+  z-index: 10;
+}
+
+.mof-plant3d-root .legend-box {
+  bottom: 10px;
+  left: 10px;
+  max-height: calc(100% - 66px);
+  overflow-y: auto;
+}
+
+.mof-plant3d-root .legend-item {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 2px 0;
+}
+
+.mof-plant3d-root .dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+.mof-plant3d-root .inspector-box {
+  top: 10px;
+  right: 10px;
+  width: 256px;
+  max-height: calc(100% - 20px);
+  overflow-y: auto;
+}
+
+.mof-plant3d-root .col-toolbar {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  max-width: calc(100% - 20px);
+  z-index: 10;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+  background: var(--mof-bg-overlay);
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--mof-border);
+  box-shadow: var(--mof-shadow);
+  font-size: 0.76rem;
+}
+
+.mof-plant3d-root .scene-label {
+  position: absolute;
+  pointer-events: none;
+  transform: translate(-50%, -100%);
+  background: var(--mof-bg-overlay);
+  color: var(--mof-text-main);
+  border: 1px solid var(--mof-border);
+  border-radius: 6px;
+  padding: 3px 8px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  white-space: nowrap;
+  box-shadow: var(--mof-shadow);
+  z-index: 8;
+}
+
+.mof-plant3d-root .scene-label.selected-col {
+  border-color: var(--mof-accent);
+  box-shadow: 0 0 0 1px var(--mof-accent);
+}
+
+/* Expanded Bottom Telemetry & KPIs Workspace */
+.mof-plant3d-root .telemetry-dock {
+  background: var(--mof-bg-panel);
+  border-top: 1px solid var(--mof-border);
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+}
+
+.mof-plant3d-root .telemetry-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 14px;
+  background: var(--mof-bg-nav);
+  border-bottom: 1px solid var(--mof-border);
+  font-size: 0.75rem;
+  color: var(--mof-text-muted);
+}
+
+.mof-plant3d-root .telemetry-summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.mof-plant3d-root .telemetry-chip {
+  background: var(--mof-bg-card);
+  border: 1px solid var(--mof-border);
+  border-radius: 999px;
+  padding: 1px 8px;
+  font-size: 0.71rem;
+  color: var(--mof-text-main);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.mof-plant3d-root .telemetry-body {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(220px, 1fr));
+  gap: 10px;
+  padding: 8px 14px;
+  max-height: clamp(130px, 24vh, 200px);
+  overflow-y: auto;
+}
+
+.mof-plant3d-root .telemetry-dock.collapsed .telemetry-header {
+  border-bottom: none;
+}
+
+.mof-plant3d-root .telemetry-dock.collapsed .telemetry-body {
+  display: none;
+}
+
+@media (max-width: 960px) {
+  .mof-plant3d-root .telemetry-body {
+    grid-template-columns: 1fr;
+    max-height: 220px;
+  }
+}
+
+.mof-plant3d-root .kpi-card {
+  background: var(--mof-bg-card);
+  border: 1px solid var(--mof-border);
+  border-radius: 8px;
+  padding: 8px 12px;
+  box-shadow: var(--mof-shadow);
+}
+
+.mof-plant3d-root .kpi-card h3 {
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: var(--mof-accent);
+  margin-bottom: 5px;
+}
+
+.mof-plant3d-root .kpi-row {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.77rem;
+  padding: 2px 0;
+  gap: 8px;
+}
+
+.mof-plant3d-root .kpi-val {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.mof-plant3d-root .progress-bar {
+  width: 100%;
+  height: 6px;
+  background: var(--mof-bg-nav);
+  border: 1px solid var(--mof-border);
+  border-radius: 999px;
+  overflow: hidden;
+  margin: 4px 0 6px;
+}
+
+.mof-plant3d-root .progress-fill {
+  height: 100%;
+  background: var(--mof-green);
+  transition: width 0.25s ease;
+}
+
+.mof-plant3d-root .badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.mof-plant3d-root .badge-Adsorption {
+  background: rgba(34, 197, 94, 0.18);
+  color: var(--mof-green);
+}
+
+.mof-plant3d-root .badge-Regeneration {
+  background: rgba(239, 68, 68, 0.18);
+  color: var(--mof-red);
+}
+
+.mof-plant3d-root .badge-Cooling {
+  background: rgba(6, 182, 212, 0.18);
+  color: var(--mof-cyan);
+}
+
+.mof-plant3d-root .badge-Standby {
+  background: rgba(148, 163, 184, 0.22);
+  color: var(--mof-text-muted);
+}
+
+/* Charts & Grids */
+.mof-plant3d-root .charts-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  padding: 12px 14px;
+}
+
+@media (min-width: 1440px) {
+  .mof-plant3d-root .charts-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 960px) {
+  .mof-plant3d-root .charts-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.mof-plant3d-root .chart-card {
+  background: var(--mof-bg-panel);
+  border: 1px solid var(--mof-border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  height: clamp(235px, 31vh, 310px);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  box-shadow: var(--mof-shadow);
+}
+
+.mof-plant3d-root .chart-card.fullscreen {
+  position: fixed;
+  inset: 14px;
+  height: auto;
+  z-index: 5000;
+  padding: 14px 18px;
+}
+
+.mof-plant3d-root .chart-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--mof-border);
+  padding-bottom: 6px;
+  flex-shrink: 0;
+}
+
+.mof-plant3d-root .chart-title-label {
+  font-family: "Playfair Display", Georgia, serif;
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: var(--mof-text-main);
+}
+
+.mof-plant3d-root .chart-tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.mof-plant3d-root .tool-btn {
+  padding: 3px 8px;
+  font-size: 0.78rem;
+  border-radius: 5px;
+  background: var(--mof-bg-card);
+  color: var(--mof-text-main);
+  border: 1px solid var(--mof-border);
+}
+
+.mof-plant3d-root .tool-btn:hover {
+  border-color: var(--mof-accent);
+  background: var(--mof-btn-hover);
+}
+
+.mof-plant3d-root .tool-btn.active-tool {
+  background: rgba(20, 184, 166, 0.22);
+  border-color: var(--mof-accent);
+  color: var(--mof-accent);
+}
+
+.mof-plant3d-root .chart-plot {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+}
+
+.mof-plant3d-root .panel-pad {
+  padding: 20px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  max-width: 1400px;
+  width: 100%;
+  margin: 0 auto;
+}
+
+.mof-plant3d-root .panel-pad h2 {
+  font-size: 1.35rem;
+  font-weight: 700;
+}
+
+.mof-plant3d-root .form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 12px;
+}
+
+.mof-plant3d-root .field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.mof-plant3d-root .field label {
+  font-size: 0.78rem;
+  color: var(--mof-text-muted);
+}
+
+.mof-plant3d-root .mof-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+  gap: 14px;
+}
+
+.mof-plant3d-root .mof-card {
+  background: var(--mof-bg-panel);
+  border: 1px solid var(--mof-border);
+  border-radius: 8px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 0.82rem;
+  box-shadow: var(--mof-shadow);
+}
+
+.mof-plant3d-root .mof-card.selected {
+  border-color: var(--mof-accent);
+  box-shadow: 0 0 0 1px var(--mof-accent);
+}
+
+.mof-plant3d-root .prov-tag {
+  font-size: 0.7rem;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: var(--mof-bg-nav);
+  border: 1px solid var(--mof-border);
+  color: var(--mof-text-main);
+  width: fit-content;
+}
+
+/* Scientific References & Equations Sections */
+.mof-plant3d-root .section-box {
+  background: var(--mof-bg-panel);
+  border: 1px solid var(--mof-border);
+  border-radius: 10px;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  box-shadow: var(--mof-shadow);
+}
+
+.mof-plant3d-root .section-box h2 {
+  font-size: 1.25rem;
+  color: var(--mof-text-main);
+}
+
+.mof-plant3d-root .eq-category-title {
+  font-family: "Playfair Display", Georgia, serif;
+  font-size: 1.04rem;
+  font-weight: 700;
+  color: var(--mof-accent);
+  border-bottom: 1px solid var(--mof-border);
+  padding-bottom: 5px;
+  margin-top: 6px;
+}
+
+.mof-plant3d-root .ref-grid,
+.mof-plant3d-root .eq-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(430px, 1fr));
+  gap: 14px;
+}
+
+@media (max-width: 640px) {
+  .mof-plant3d-root .ref-grid,
+  .mof-plant3d-root .eq-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.mof-plant3d-root .ref-card,
+.mof-plant3d-root .eq-card {
+  background: var(--mof-bg-card);
+  border: 1px solid var(--mof-border);
+  border-radius: 8px;
+  padding: 15px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 0.83rem;
+  line-height: 1.5;
+}
+
+.mof-plant3d-root .ref-card a {
+  color: var(--mof-accent-strong);
+  text-decoration: none;
+  font-weight: 600;
+}
+
+.mof-plant3d-root .ref-card a:hover {
+  text-decoration: underline;
+}
+
+.mof-plant3d-root .eq-formula {
+  background: var(--mof-eq-bg);
+  border: 1px solid var(--mof-border);
+  border-left: 3px solid var(--mof-accent);
+  padding: 12px 14px;
+  border-radius: 6px;
+  color: var(--mof-eq-text);
+  overflow-x: auto;
+}
+
+.mof-plant3d-root .eq-params {
+  font-size: 0.8rem;
+  color: var(--mof-text-muted);
+  padding-left: 18px;
+  margin: 0;
+}
+
+.mof-plant3d-root .eq-params li {
+  margin: 3px 0;
+}
+
+.mof-plant3d-root .eq-source {
+  font-size: 0.75rem;
+  color: var(--mof-accent);
+}
